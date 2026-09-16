@@ -256,15 +256,6 @@ try {
   }
 }
 
-int _compareBubbleTodos(TodoEntry a, TodoEntry b) {
-  final completionOrder = (a.completedAt == null ? 0 : 1).compareTo(
-    b.completedAt == null ? 0 : 1,
-  );
-  return completionOrder != 0
-      ? completionOrder
-      : todoSortAt(a).compareTo(todoSortAt(b));
-}
-
 class _BubbleScrollPhysics extends ClampingScrollPhysics {
   const _BubbleScrollPhysics({super.parent});
 
@@ -320,8 +311,8 @@ Future<void> main(List<String> args) async {
 
   if (isControlPanel) {
     const options = WindowOptions(
-      size: Size(960, 720),
-      minimumSize: Size(720, 520),
+      size: Size(1120, 720),
+      minimumSize: Size(900, 560),
       center: true,
       title: 'Remielle 控制面板',
       skipTaskbar: false,
@@ -582,10 +573,7 @@ class _PetHomeState extends State<PetHome> with WindowListener, TrayListener {
   _PetAnimation _animation = _PetAnimation.normal;
   final _bubbleTodoController = TextEditingController();
   TodoRecurrence _bubbleTodoRecurrence = TodoRecurrence.none;
-  DateTime _bubbleTodoDueAt = _defaultTodoDueDate(
-    DateTime.now(),
-    TodoRecurrence.none,
-  );
+  DateTime? _bubbleTodoDueAt;
   int? _bubbleTodoReminderOffsetMinutes;
   DateTime? _bubbleTodoReminderAt;
   final _bubbleTodoFocusNode = FocusNode();
@@ -1242,8 +1230,7 @@ class _PetHomeState extends State<PetHome> with WindowListener, TrayListener {
     final data = await _PanelDataStore.load();
     if (!mounted) return;
     final now = DateTime.now();
-    final visibleTodos = visibleBubbleTodayTodos(data.todos, now)
-      ..sort(_compareBubbleTodos);
+    final visibleTodos = visibleBubbleTodos(data.todos, now);
     final next = List<TodoEntry>.unmodifiable(visibleTodos);
     if (_todos.length == next.length &&
         _todos.asMap().entries.every(
@@ -1290,8 +1277,7 @@ class _PetHomeState extends State<PetHome> with WindowListener, TrayListener {
     if (mounted) {
       final now = DateTime.now();
       setState(() {
-        final visibleTodos = visibleBubbleTodayTodos(todos, now)
-          ..sort(_compareBubbleTodos);
+        final visibleTodos = visibleBubbleTodos(todos, now);
         _todos = List.unmodifiable(visibleTodos);
       });
     }
@@ -1314,6 +1300,9 @@ class _PetHomeState extends State<PetHome> with WindowListener, TrayListener {
           createdAt: DateTime.now(),
           recurrence: _bubbleTodoRecurrence,
           dueAt: _bubbleTodoDueAt,
+          dueAtSource: _bubbleTodoRecurrence == TodoRecurrence.none
+              ? TodoDueAtSource.user
+              : TodoDueAtSource.recurrence,
           reminderEnabled: _bubbleTodoReminderOffsetMinutes != null,
           reminderOffsetMinutes: _bubbleTodoReminderOffsetMinutes,
           reminderAt: _bubbleTodoReminderAt,
@@ -1325,7 +1314,7 @@ class _PetHomeState extends State<PetHome> with WindowListener, TrayListener {
     await _saveBubbleTodos(current, todos);
     _bubbleTodoController.clear();
     _bubbleTodoRecurrence = TodoRecurrence.none;
-    _bubbleTodoDueAt = _defaultTodoDueDate(DateTime.now(), TodoRecurrence.none);
+    _bubbleTodoDueAt = null;
     _bubbleTodoReminderOffsetMinutes = null;
     _bubbleTodoReminderAt = null;
     _bubbleTodoFocusNode.unfocus();
@@ -1334,7 +1323,7 @@ class _PetHomeState extends State<PetHome> with WindowListener, TrayListener {
   Future<void> _pickBubbleTodoDueDate() async {
     final picked = await _showBubbleDateTimePicker(
       context: context,
-      initialDateTime: _bubbleTodoDueAt,
+      initialDateTime: _bubbleTodoDueAt ?? DateTime.now(),
       firstDate: DateTime(2000),
       lastDate: DateTime(2100),
     );
@@ -1373,10 +1362,7 @@ class _PetHomeState extends State<PetHome> with WindowListener, TrayListener {
         _bubbleDatePickerMinHeight +
         _bubbleDatePickerWindowPadding * 2 +
         _petBubbleTailHeight;
-    final expandedWindowHeight = max(
-      originalSize.height,
-      requiredWindowHeight,
-    );
+    final expandedWindowHeight = max(originalSize.height, requiredWindowHeight);
     final expanded = expandedWindowHeight > originalSize.height;
     if (expanded) {
       setState(
@@ -1391,6 +1377,7 @@ class _PetHomeState extends State<PetHome> with WindowListener, TrayListener {
       await WidgetsBinding.instance.endOfFrame;
     }
 
+    if (!context.mounted) return null;
     try {
       return await showBubbleDateTimePicker(
         context: context,
@@ -1439,7 +1426,9 @@ class _PetHomeState extends State<PetHome> with WindowListener, TrayListener {
   void _setBubbleDraftRecurrence(TodoRecurrence value) {
     setState(() {
       _bubbleTodoRecurrence = value;
-      _bubbleTodoDueAt = _bubbleTodoDueDate(DateTime.now(), value);
+      if (value != TodoRecurrence.none && _bubbleTodoDueAt == null) {
+        _bubbleTodoDueAt = _defaultTodoDueDate(DateTime.now(), value);
+      }
     });
   }
 
@@ -1449,42 +1438,10 @@ class _PetHomeState extends State<PetHome> with WindowListener, TrayListener {
     final index = todos.indexWhere((item) => item.id == todo.id);
     if (index < 0) return;
     final completing = todos[index].completedAt == null;
-    final completedAt = DateTime.now();
-    final currentTodo = todos[index];
-    todos[index] = completing
-        ? todos[index].copyWith(
-            completedAt: completedAt,
-            subtasks: todos[index].subtasks
-                .map((item) => item.copyWith(isCompleted: true))
-                .toList(),
-          )
-        : todos[index].copyWith(
-            dueAt: _defaultTodoDueDate(DateTime.now(), currentTodo.recurrence),
-            clearCompletedAt: true,
-            clearGeneratedNextTodoId: true,
-          );
-    if (!completing && currentTodo.generatedNextTodoId != null) {
-      final nextId = currentTodo.generatedNextTodoId;
-      todos.removeWhere(
-        (item) =>
-            item.id == nextId &&
-            item.generatedFromTodoId == currentTodo.id &&
-            item.completedAt == null &&
-            item.dueAt != null &&
-            item.dueAt!.isAfter(_startOfDay(DateTime.now())),
-      );
-    }
     if (completing) {
-      final completedTodo = todos[index];
-      todos[index] = completedTodo.copyWith(
-        recurrenceSeriesId: completedTodo.recurrence == TodoRecurrence.none
-            ? null
-            : completedTodo.recurrenceSeriesId ?? completedTodo.id.toString(),
-        recurrenceNextEligibleAt: nextRecurringEligibleAt(
-          completedTodo,
-          completedAt,
-        ),
-      );
+      completeTodoAndGenerateNext(todos, todo.id, DateTime.now());
+    } else {
+      restoreTodoAndRemoveGeneratedNext(todos, todo.id);
     }
     await _saveBubbleTodos(current, todos);
     if (completing && mounted) {
@@ -1587,10 +1544,7 @@ class _PetHomeState extends State<PetHome> with WindowListener, TrayListener {
     await _saveBubbleTodos(current, todos);
   }
 
-  Future<void> _deleteBubbleSubtask(
-    TodoEntry todo,
-    TodoSubtask subtask,
-  ) async {
+  Future<void> _deleteBubbleSubtask(TodoEntry todo, TodoSubtask subtask) async {
     final current = await _PanelDataStore.load();
     final todos = List<TodoEntry>.of(current.todos);
     final index = todos.indexWhere((item) => item.id == todo.id);
@@ -1700,7 +1654,18 @@ class _PetHomeState extends State<PetHome> with WindowListener, TrayListener {
     if (index < 0) return;
     todos[index] = todos[index].copyWith(
       recurrence: recurrence,
-      dueAt: _defaultTodoDueDate(DateTime.now(), recurrence),
+      dueAt: recurrence == TodoRecurrence.none
+          ? null
+          : (todos[index].dueAt ??
+                _defaultTodoDueDate(DateTime.now(), recurrence)),
+      clearDueAt:
+          recurrence == TodoRecurrence.none &&
+          todos[index].dueAtSource == TodoDueAtSource.recurrence,
+      dueAtSource: recurrence == TodoRecurrence.none
+          ? TodoDueAtSource.user
+          : (todos[index].dueAt == null
+                ? TodoDueAtSource.recurrence
+                : todos[index].dueAtSource),
       nextTodoUserModified: todos[index].generatedFromTodoId != null
           ? true
           : todos[index].nextTodoUserModified,
@@ -1736,14 +1701,7 @@ class _PetHomeState extends State<PetHome> with WindowListener, TrayListener {
     bool placeAfter,
   ) async {
     final current = await _PanelDataStore.load();
-    final items =
-        current.todos
-            .where(
-              (todo) =>
-                  _isSameDay(todo.dueAt ?? todo.createdAt, DateTime.now()),
-            )
-            .toList()
-          ..sort((a, b) => todoSortAt(a).compareTo(todoSortAt(b)));
+    final items = visibleBubbleTodos(current.todos, DateTime.now());
     final from = items.indexWhere((todo) => todo.id == dragged.id);
     if (from < 0 || dragged.id == target.id) return;
     final item = items.removeAt(from);
@@ -1956,6 +1914,8 @@ class _PetHomeState extends State<PetHome> with WindowListener, TrayListener {
     if (index < 0) return;
     todos[index] = todos[index].copyWith(
       dueAt: value == 'custom' ? date : _endOfDay(date),
+      dueAtSource: TodoDueAtSource.user,
+      clearRemindedAt: true,
       nextTodoUserModified: todos[index].generatedFromTodoId != null,
     );
     await _saveBubbleTodos(current, todos);
@@ -3738,73 +3698,78 @@ class _BubbleDateTimePickerState extends State<_BubbleDateTimePicker> {
         child: BackdropFilter(
           filter: ui.ImageFilter.blur(sigmaX: 12, sigmaY: 12),
           child: Container(
-          key: const ValueKey('bubble-date-time-picker'),
-          width: 300,
-          constraints: const BoxConstraints(minHeight: 460),
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            color: const Color.fromRGBO(255, 255, 255, 0.7),
-            border: Border.all(color: const Color(0xfffde8ed)),
-            borderRadius: BorderRadius.circular(16),
-            boxShadow: const [
-              BoxShadow(
-                color: Color(0x29ffb6c1),
-                blurRadius: 16,
-                offset: Offset(0, 4),
-              ),
-            ],
-          ),
+            key: const ValueKey('bubble-date-time-picker'),
+            width: 300,
+            constraints: const BoxConstraints(minHeight: 460),
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: const Color.fromRGBO(255, 255, 255, 0.7),
+              border: Border.all(color: const Color(0xfffde8ed)),
+              borderRadius: BorderRadius.circular(16),
+              boxShadow: const [
+                BoxShadow(
+                  color: Color(0x29ffb6c1),
+                  blurRadius: 16,
+                  offset: Offset(0, 4),
+                ),
+              ],
+            ),
             child: SingleChildScrollView(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                _buildHeader(),
-                const SizedBox(height: 12),
-                _buildWeekdayHeader(),
-                const SizedBox(height: 12),
-                _buildCalendarGrid(),
-                const SizedBox(height: 12),
-                const Divider(height: 1, color: Color(0xfffde8ed)),
-                const SizedBox(height: 12),
-                _buildInputRow(
-                  '日期',
-                  _dateController,
-                  _onDateChanged,
-                  'YYYY-MM-DD',
-                ),
-                const SizedBox(height: 8),
-                _buildInputRow('时间', _timeController, _onTimeChanged, 'HH:MM'),
-                const SizedBox(height: 12),
-                SizedBox(
-                  width: double.infinity,
-                  height: 36,
-                  child: FilledButton(
-                    key: const ValueKey('bubble-date-time-confirm-button'),
-                    style: FilledButton.styleFrom(
-                      backgroundColor: const Color(0xffffb6c1),
-                      disabledBackgroundColor: const Color(0xffffdce2),
-                      shape: const RoundedRectangleBorder(
-                        borderRadius: BorderRadius.all(Radius.circular(6)),
-                      ),
-                    ),
-                    onPressed: _canConfirm
-                        ? () {
-                            final date = _inputDate!;
-                            final time = _inputTime!;
-                            Navigator.of(context).pop(
-                              DateTime(
-                                date.year,
-                                date.month,
-                                date.day,
-                                time.hour,
-                                time.minute,
-                              ),
-                            );
-                          }
-                        : null,
-                    child: const Text('确定', style: TextStyle(fontSize: 12)),
+                  _buildHeader(),
+                  const SizedBox(height: 12),
+                  _buildWeekdayHeader(),
+                  const SizedBox(height: 12),
+                  _buildCalendarGrid(),
+                  const SizedBox(height: 12),
+                  const Divider(height: 1, color: Color(0xfffde8ed)),
+                  const SizedBox(height: 12),
+                  _buildInputRow(
+                    '日期',
+                    _dateController,
+                    _onDateChanged,
+                    'YYYY-MM-DD',
                   ),
-                ),
+                  const SizedBox(height: 8),
+                  _buildInputRow(
+                    '时间',
+                    _timeController,
+                    _onTimeChanged,
+                    'HH:MM',
+                  ),
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 36,
+                    child: FilledButton(
+                      key: const ValueKey('bubble-date-time-confirm-button'),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: const Color(0xffffb6c1),
+                        disabledBackgroundColor: const Color(0xffffdce2),
+                        shape: const RoundedRectangleBorder(
+                          borderRadius: BorderRadius.all(Radius.circular(6)),
+                        ),
+                      ),
+                      onPressed: _canConfirm
+                          ? () {
+                              final date = _inputDate!;
+                              final time = _inputTime!;
+                              Navigator.of(context).pop(
+                                DateTime(
+                                  date.year,
+                                  date.month,
+                                  date.day,
+                                  time.hour,
+                                  time.minute,
+                                ),
+                              );
+                            }
+                          : null,
+                      child: const Text('确定', style: TextStyle(fontSize: 12)),
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -3853,11 +3818,7 @@ class _BubbleDateTimePickerState extends State<_BubbleDateTimePicker> {
             onPressed: () => Navigator.of(context).pop(),
             padding: EdgeInsets.zero,
             constraints: const BoxConstraints.tightFor(width: 22, height: 22),
-            icon: const Icon(
-              Icons.close,
-              size: 14,
-              color: Color(0xff9ca3af),
-            ),
+            icon: const Icon(Icons.close, size: 14, color: Color(0xff9ca3af)),
           ),
         ),
       ],
@@ -4158,15 +4119,11 @@ List<InlineSpan> _bubbleTodoStatusSpans(TodoEntry todo) {
     );
   }
   if (todo.dueAt != null) {
-    statusLines.add(
-      TextSpan(text: '截止：${_bubbleTodoDateTime(todo.dueAt!)}'),
-    );
+    statusLines.add(TextSpan(text: '截止：${_bubbleTodoDateTime(todo.dueAt!)}'));
   }
   if (todo.reminderEnabled) {
     final reminderAt = todo.reminderAt ?? reminderTimeFor(todo);
-    statusLines.add(
-      TextSpan(text: '提醒：${_bubbleTodoTime(reminderAt)}'),
-    );
+    statusLines.add(TextSpan(text: '提醒：${_bubbleTodoTime(reminderAt)}'));
   }
   return statusLines;
 }
@@ -4444,7 +4401,8 @@ class _TodoBubbleRow extends StatelessWidget {
                                         onToggleSubtask(entry.value),
                                     onRename: (value) =>
                                         onRenameSubtask(entry.value, value),
-                                    onDelete: () => onDeleteSubtask(entry.value),
+                                    onDelete: () =>
+                                        onDeleteSubtask(entry.value),
                                     onPromote: () => onPromoteSubtask(
                                       TodoSubtaskDragData(
                                         parentId: todo.id,
@@ -4831,44 +4789,23 @@ class _BubbleSubtaskRowState extends State<_BubbleSubtaskRow> {
               child: _bubbleTodoStatusTooltip(
                 widget.parentTodo,
                 widget.parentCompleted
-                  ? Text(
-                      widget.subtask.title,
-                      style: const TextStyle(
-                        fontSize: 12,
-                        color: Color(0xff9ca3af),
-                        decoration: TextDecoration.lineThrough,
-                      ),
-                    )
-                  : _editing
-                  ? TextField(
-                      controller: _controller,
-                      focusNode: _focusNode,
-                      autofocus: true,
-                      cursorWidth: 1,
-                      enableInteractiveSelection: true,
-                      onSubmitted: (_) => unawaited(_finishEditing()),
-                      onTapOutside: (_) => unawaited(_finishEditing()),
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: widget.subtask.isCompleted
-                            ? const Color(0xff9ca3af)
-                            : const Color(0xff4a4a4a),
-                        decoration: widget.subtask.isCompleted
-                            ? TextDecoration.lineThrough
-                            : null,
-                      ),
-                      decoration: const InputDecoration(
-                        isDense: true,
-                        border: InputBorder.none,
-                        contentPadding: EdgeInsets.zero,
-                      ),
-                    )
-                  : GestureDetector(
-                      onDoubleTap: _startEditing,
-                      onSecondaryTapDown: (details) =>
-                          _showSubtaskMenu(details.globalPosition),
-                      child: Text(
+                    ? Text(
                         widget.subtask.title,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: Color(0xff9ca3af),
+                          decoration: TextDecoration.lineThrough,
+                        ),
+                      )
+                    : _editing
+                    ? TextField(
+                        controller: _controller,
+                        focusNode: _focusNode,
+                        autofocus: true,
+                        cursorWidth: 1,
+                        enableInteractiveSelection: true,
+                        onSubmitted: (_) => unawaited(_finishEditing()),
+                        onTapOutside: (_) => unawaited(_finishEditing()),
                         style: TextStyle(
                           fontSize: 12,
                           color: widget.subtask.isCompleted
@@ -4878,9 +4815,30 @@ class _BubbleSubtaskRowState extends State<_BubbleSubtaskRow> {
                               ? TextDecoration.lineThrough
                               : null,
                         ),
+                        decoration: const InputDecoration(
+                          isDense: true,
+                          border: InputBorder.none,
+                          contentPadding: EdgeInsets.zero,
+                        ),
+                      )
+                    : GestureDetector(
+                        onDoubleTap: _startEditing,
+                        onSecondaryTapDown: (details) =>
+                            _showSubtaskMenu(details.globalPosition),
+                        child: Text(
+                          widget.subtask.title,
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: widget.subtask.isCompleted
+                                ? const Color(0xff9ca3af)
+                                : const Color(0xff4a4a4a),
+                            decoration: widget.subtask.isCompleted
+                                ? TextDecoration.lineThrough
+                                : null,
+                          ),
+                        ),
                       ),
-                    ),
-                ),
+              ),
             ),
           ],
         ),

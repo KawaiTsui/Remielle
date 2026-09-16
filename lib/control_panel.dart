@@ -85,9 +85,7 @@ class ControlPanelApp extends StatelessWidget {
   );
 }
 
-enum _PanelSection { todo, allTasks, settings, help }
-
-enum _TodoView { today, planned }
+enum _PanelSection { today, earlier, planned, completed, settings, help }
 
 class ControlPanelPage extends StatefulWidget {
   const ControlPanelPage({super.key});
@@ -104,8 +102,7 @@ class _ControlPanelPageState extends State<ControlPanelPage>
   final _editFocusNode = FocusNode();
   final _todoScrollController = ScrollController();
   final _todos = <TodoEntry>[];
-  _PanelSection _section = _PanelSection.todo;
-  _TodoView _todoView = _TodoView.today;
+  _PanelSection _section = _PanelSection.today;
   int _nextTodoId = 1;
   bool _launchAtStartup = false;
   bool _exitTrayOnPetExit = true;
@@ -115,10 +112,7 @@ class _ControlPanelPageState extends State<ControlPanelPage>
   TodoRecurrence _newTodoRecurrence = TodoRecurrence.none;
   int? _newTodoReminderOffsetMinutes;
   DateTime? _newTodoReminderAt;
-  DateTime _newTodoDueAt = _defaultTodoDueDate(
-    DateTime.now(),
-    TodoRecurrence.none,
-  );
+  DateTime? _newTodoDueAt;
   bool _checkingForUpdate = false;
   bool _updatingStartup = false;
   bool _closing = false;
@@ -128,6 +122,7 @@ class _ControlPanelPageState extends State<ControlPanelPage>
   int? _editingSubtaskParentId;
   String? _editingSubtaskId;
   int? _addingSubtaskTodoId;
+  int? _selectedTodoId;
   String _pendingSubtaskTitle = '';
   final Set<int> _expandedSubtaskTodoIds = <int>{};
   final Set<DateTime> _expandedArchiveDays = <DateTime>{};
@@ -251,27 +246,35 @@ class _ControlPanelPageState extends State<ControlPanelPage>
     _endInputSession();
     FocusManager.instance.primaryFocus?.unfocus();
     if (value.isEmpty) return;
+    final created = TodoEntry(
+      id: _nextTodoId++,
+      title: value,
+      createdAt: DateTime.now(),
+      dueAt: _newTodoDueAt,
+      dueAtSource: TodoDueAtSource.user,
+      recurrence: _newTodoRecurrence,
+      reminderEnabled: _newTodoReminderOffsetMinutes != null,
+      reminderOffsetMinutes: _newTodoReminderOffsetMinutes,
+      reminderAt: _newTodoReminderAt,
+      recurrenceSeriesId: _newTodoRecurrence == TodoRecurrence.none
+          ? null
+          : _nextTodoId.toString(),
+    );
     setState(() {
-      _todos.add(
-        TodoEntry(
-          id: _nextTodoId++,
-          title: value,
-          createdAt: DateTime.now(),
-          dueAt: _newTodoDueAt,
-          recurrence: _newTodoRecurrence,
-          reminderEnabled: _newTodoReminderOffsetMinutes != null,
-          reminderOffsetMinutes: _newTodoReminderOffsetMinutes,
-          reminderAt: _newTodoReminderAt,
-          recurrenceSeriesId: _newTodoRecurrence == TodoRecurrence.none
-              ? null
-              : _nextTodoId.toString(),
-        ),
-      );
+      _todos.add(created);
+      _selectedTodoId = created.id;
+      _section = switch (todoCategory(created, DateTime.now())) {
+        TodoCategory.today ||
+        TodoCategory.completedToday => _PanelSection.today,
+        TodoCategory.earlier => _PanelSection.earlier,
+        TodoCategory.planned => _PanelSection.planned,
+        TodoCategory.completedHistory => _PanelSection.completed,
+      };
       _todoController.clear();
       _newTodoRecurrence = TodoRecurrence.none;
       _newTodoReminderOffsetMinutes = null;
       _newTodoReminderAt = null;
-      _newTodoDueAt = _defaultTodoDueDate(DateTime.now(), TodoRecurrence.none);
+      _newTodoDueAt = null;
     });
     _savePanelData();
   }
@@ -279,7 +282,7 @@ class _ControlPanelPageState extends State<ControlPanelPage>
   Future<void> _pickNewTodoDueDate() async {
     final picked = await showPanelDateTimePicker(
       context: context,
-      initialDateTime: _newTodoDueAt,
+      initialDateTime: _newTodoDueAt ?? DateTime.now(),
       firstDate: DateTime(2000),
       lastDate: DateTime(2100),
     );
@@ -355,19 +358,7 @@ class _ControlPanelPageState extends State<ControlPanelPage>
     final index = _todos.indexWhere((item) => item.id == todo.id);
     if (index < 0) return;
     final completedAt = DateTime.now();
-    setState(() {
-      final completedTodo = todo.copyWith(
-        completedAt: completedAt,
-        recurrenceSeriesId: todo.recurrence == TodoRecurrence.none
-            ? null
-            : todo.recurrenceSeriesId ?? todo.id.toString(),
-        recurrenceNextEligibleAt: nextRecurringEligibleAt(todo, completedAt),
-        subtasks: todo.subtasks
-            .map((subtask) => subtask.copyWith(isCompleted: true))
-            .toList(),
-      );
-      _todos[index] = completedTodo;
-    });
+    setState(() => completeTodoAndGenerateNext(_todos, todo.id, completedAt));
     await _savePanelData();
     await _sendPetEvent(
       _todayTodosAreCompleted(_todos) ? 'allTodosCompleted' : 'todoDone',
@@ -377,14 +368,20 @@ class _ControlPanelPageState extends State<ControlPanelPage>
   Future<void> _restoreTodo(TodoEntry todo) async {
     final index = _todos.indexWhere((item) => item.id == todo.id);
     if (index < 0) return;
+    setState(() => restoreTodoAndRemoveGeneratedNext(_todos, todo.id));
+    await _savePanelData();
+  }
+
+  Future<void> _moveTodoToToday(TodoEntry todo) async {
+    final index = _todos.indexWhere((item) => item.id == todo.id);
+    if (index < 0 || todo.completedAt != null) return;
+    final today = DateTime.now();
     setState(() {
-      final restoredIndex = _todos.indexWhere((item) => item.id == todo.id);
-      if (restoredIndex >= 0) {
-        _todos[restoredIndex] = _todos[restoredIndex].copyWith(
-          clearCompletedAt: true,
-          clearGeneratedNextTodoId: true,
-        );
-      }
+      _todos[index] = todo.copyWith(
+        dueAt: DateTime(today.year, today.month, today.day, 23, 59, 59),
+        dueAtSource: TodoDueAtSource.user,
+      );
+      _section = _PanelSection.today;
     });
     await _savePanelData();
   }
@@ -423,6 +420,8 @@ class _ControlPanelPageState extends State<ControlPanelPage>
         insertIndex,
         dragged.copyWith(
           dueAt: targetDay,
+          dueAtSource: TodoDueAtSource.user,
+          clearRemindedAt: true,
           completedAt: completed
               ? (dragged.completedAt ?? DateTime.now())
               : null,
@@ -609,10 +608,22 @@ class _ControlPanelPageState extends State<ControlPanelPage>
     final index = _todos.indexWhere((item) => item.id == todo.id);
     if (index < 0) return;
     setState(() {
-      _todos[index] = _todos[index].copyWith(
-        recurrence: recurrence,
-        dueAt: _defaultTodoDueDate(DateTime.now(), recurrence),
-      );
+      final current = _todos[index];
+      _todos[index] = recurrence == TodoRecurrence.none
+          ? current.copyWith(
+              recurrence: recurrence,
+              clearDueAt: current.dueAtSource == TodoDueAtSource.recurrence,
+              dueAtSource: TodoDueAtSource.user,
+            )
+          : current.copyWith(
+              recurrence: recurrence,
+              dueAt:
+                  current.dueAt ??
+                  _defaultTodoDueDate(DateTime.now(), recurrence),
+              dueAtSource: current.dueAt == null
+                  ? TodoDueAtSource.recurrence
+                  : current.dueAtSource,
+            );
     });
     await _savePanelData();
   }
@@ -843,6 +854,8 @@ class _ControlPanelPageState extends State<ControlPanelPage>
         setState(
           () => _todos[index] = _todos[index].copyWith(
             dueAt: value == 'custom' ? date! : _endOfDay(date!),
+            dueAtSource: TodoDueAtSource.user,
+            clearRemindedAt: true,
             nextTodoUserModified: todo.generatedFromTodoId != null,
           ),
         );
@@ -1001,6 +1014,7 @@ class _ControlPanelPageState extends State<ControlPanelPage>
       children: [
         _NavigationPane(
           selected: _section,
+          counts: _navigationCounts(),
           onSelected: (section) {
             if (_editingTodoId != null) _finishEditing();
             setState(() => _section = section);
@@ -1009,15 +1023,46 @@ class _ControlPanelPageState extends State<ControlPanelPage>
         const VerticalDivider(width: 1, thickness: 1, color: Color(0xffe5e7eb)),
         Expanded(
           child: switch (_section) {
-            _PanelSection.todo => _buildTodoPage(),
-            _PanelSection.allTasks => _buildAllTasksPage(),
+            _PanelSection.today ||
+            _PanelSection.earlier ||
+            _PanelSection.planned ||
+            _PanelSection.completed => _buildTaskWorkspace(),
             _PanelSection.settings => _buildSettingsPage(),
             _PanelSection.help => _buildHelpPage(),
           },
         ),
+        if (_selectedTodo != null) ...[
+          const VerticalDivider(
+            width: 1,
+            thickness: 1,
+            color: Color(0xffe5e7eb),
+          ),
+          SizedBox(width: 320, child: _buildTodoDetails(_selectedTodo!)),
+        ],
       ],
     ),
   );
+
+  TodoEntry? get _selectedTodo => _selectedTodoId == null
+      ? null
+      : _todos.cast<TodoEntry?>().firstWhere(
+          (todo) => todo?.id == _selectedTodoId,
+          orElse: () => null,
+        );
+
+  Map<_PanelSection, int> _navigationCounts() {
+    final today = _startOfDay(DateTime.now());
+    return {
+      _PanelSection.today: todayPanelTodos(_todos, today).length,
+      _PanelSection.earlier: earlierTodos(_todos, today).length,
+      _PanelSection.planned: plannedTodos(_todos, today).length,
+      _PanelSection.completed: _todos
+          .where((todo) => todo.completedAt != null)
+          .length,
+    };
+  }
+
+  Widget _buildTaskWorkspace() => _buildTodoPage();
 
   Widget _buildTodoPage() => GestureDetector(
     key: const ValueKey('todo-blank-add-area'),
@@ -1034,23 +1079,8 @@ class _ControlPanelPageState extends State<ControlPanelPage>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const _PageHeader(title: '待办清单', subtitle: ''),
-          const SizedBox(height: 28),
-          Row(
-            children: [
-              _TodoViewButton(
-                label: '今日待办',
-                selected: _todoView == _TodoView.today,
-                onTap: () => setState(() => _todoView = _TodoView.today),
-              ),
-              _TodoViewButton(
-                label: '计划',
-                selected: _todoView == _TodoView.planned,
-                onTap: () => setState(() => _todoView = _TodoView.planned),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
+          _PageHeader(title: _sectionLabel, subtitle: ''),
+          const SizedBox(height: 22),
           Row(
             children: [
               Expanded(
@@ -1074,10 +1104,13 @@ class _ControlPanelPageState extends State<ControlPanelPage>
                             value: _newTodoRecurrence,
                             onChanged: (value) => setState(() {
                               _newTodoRecurrence = value;
-                              _newTodoDueAt = _bubbleTodoDueDate(
-                                DateTime.now(),
-                                value,
-                              );
+                              if (value != TodoRecurrence.none &&
+                                  _newTodoDueAt == null) {
+                                _newTodoDueAt = _defaultTodoDueDate(
+                                  DateTime.now(),
+                                  value,
+                                );
+                              }
                             }),
                           ),
                         ),
@@ -1146,46 +1179,69 @@ class _ControlPanelPageState extends State<ControlPanelPage>
     ),
   );
 
+  String get _sectionLabel => switch (_section) {
+    _PanelSection.today => '今天',
+    _PanelSection.earlier => '较早前',
+    _PanelSection.planned => '计划',
+    _PanelSection.completed => '已完成',
+    _PanelSection.settings => '设置',
+    _PanelSection.help => '使用说明',
+  };
+
   Widget _buildTodoArchiveList() {
     final today = _startOfDay(DateTime.now());
-    if (_todoView == _TodoView.planned) {
-      final planned =
-          _todos
-              .where(
-                (todo) =>
-                    todo.completedAt == null &&
-                    _startOfDay(todo.dueAt ?? todo.createdAt).isAfter(today),
-              )
-              .toList()
-            ..sort(
-              (a, b) =>
-                  (a.dueAt ?? a.createdAt).compareTo(b.dueAt ?? b.createdAt),
-            );
-      return ListView(
-        controller: _todoScrollController,
-        padding: const EdgeInsets.only(right: 16),
-        children: _buildPlannedTodoWidgets(planned),
-      );
-    }
-    final todayTodos = visibleTodayTodos(_todos, today).toList()
-      ..sort((a, b) => todoSortAt(a).compareTo(todoSortAt(b)));
-    final children = <Widget>[_buildTodoSectionHeader('今日待办')];
-    children.add(
-      _buildTodoDateDropHeader(
-        _formatTodoDate(today),
-        todayTodos.length,
-        day: today,
-        completed: false,
-      ),
-    );
-    if (todayTodos.isEmpty) {
-      children.add(const _TodoEmptyState('今天还没有待办事项'));
-    } else {
+    final children = <Widget>[];
+    if (_section == _PanelSection.today) {
+      final open =
+          todayPanelTodos(
+              _todos,
+              today,
+            ).where((todo) => todo.completedAt == null).toList()
+            ..sort((a, b) => todoSortAt(a).compareTo(todoSortAt(b)));
+      final done =
+          todayPanelTodos(
+              _todos,
+              today,
+            ).where((todo) => todo.completedAt != null).toList()
+            ..sort((a, b) => todoSortAt(a).compareTo(todoSortAt(b)));
+      children.add(_buildTodoSectionHeader('未完成'));
+      children.addAll(open.map((todo) => _buildTodoRow(todo, compact: true)));
+      if (open.isEmpty) children.add(const _TodoEmptyState('今天还没有待办事项'));
+      children.add(const SizedBox(height: 20));
+      children.add(_buildTodoSectionHeader('今天已完成  ${done.length}'));
       children.addAll(
-        todayTodos.map(
-          (todo) => _buildTodoRow(todo, completed: false, compact: true),
-        ),
+        done.map((todo) => _buildTodoRow(todo, completed: true, compact: true)),
       );
+      if (done.isEmpty) children.add(const _TodoEmptyState('今天还没有完成的任务'));
+    } else if (_section == _PanelSection.earlier) {
+      final overdue = earlierTodos(_todos, today)
+        ..sort((a, b) => a.dueAt!.compareTo(b.dueAt!));
+      DateTime? lastDay;
+      for (final todo in overdue) {
+        final day = _startOfDay(todo.dueAt!);
+        if (lastDay == null || !_isSameDay(lastDay, day)) {
+          final days = today.difference(day).inDays;
+          children.add(_buildTodoSectionHeader('逾期 $days 天'));
+          lastDay = day;
+        }
+        children.add(_buildTodoRow(todo, compact: true));
+      }
+      if (overdue.isEmpty) children.add(const _TodoEmptyState('没有逾期未完成任务'));
+    } else if (_section == _PanelSection.planned) {
+      final planned = plannedTodos(_todos, today)
+        ..sort((a, b) => a.dueAt!.compareTo(b.dueAt!));
+      children.addAll(_buildPlannedTodoWidgets(planned).skip(1));
+    } else {
+      final completed = _groupTodosByCompletedDay(
+        _todos.where((todo) => todo.completedAt != null),
+      );
+      _addArchiveGroups(
+        children,
+        completed,
+        completed: true,
+        expandedDays: _expandedArchiveDays,
+      );
+      if (completed.isEmpty) children.add(const _TodoEmptyState('还没有已完成任务'));
     }
 
     return Scrollbar(
@@ -1211,7 +1267,11 @@ class _ControlPanelPageState extends State<ControlPanelPage>
     for (final day in days) {
       final todos = groups[day]!
         ..sort((a, b) => todoSortAt(a).compareTo(todoSortAt(b)));
-      final expanded = _expandedPlannedDays.contains(day);
+      final expanded =
+          _expandedPlannedDays.contains(day) ||
+          !day.isAfter(
+            _startOfDay(DateTime.now()).add(const Duration(days: 7)),
+          );
       children.add(
         _buildArchiveDayHeader(
           day,
@@ -1235,53 +1295,6 @@ class _ControlPanelPageState extends State<ControlPanelPage>
     return children;
   }
 
-  Widget _buildAllTasksPage() {
-    final today = _startOfDay(DateTime.now());
-    final overdue = _todos
-        .where(
-          (todo) =>
-              todo.completedAt == null &&
-              (todo.dueAt ?? todo.createdAt).isBefore(today),
-        )
-        .toList();
-    final completed = _groupTodosByCompletedDay(
-      _todos.where((todo) => todo.completedAt != null),
-    );
-    final completedWidgets = <Widget>[];
-    _addArchiveGroups(
-      completedWidgets,
-      completed,
-      completed: true,
-      expandedDays: _expandedArchiveDays,
-    );
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(40, 36, 32, 32),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const _PageHeader(title: '所有任务', subtitle: ''),
-          const SizedBox(height: 28),
-          Expanded(
-            child: ListView(
-              controller: _todoScrollController,
-              padding: const EdgeInsets.only(right: 16),
-              children: [
-                _buildTodoSectionHeader('未完成'),
-                if (overdue.isEmpty)
-                  const _TodoEmptyState('没有逾期未完成任务')
-                else
-                  ...overdue.map((todo) => _buildTodoRow(todo, compact: true)),
-                const SizedBox(height: 24),
-                _buildTodoSectionHeader('已完成'),
-                ...completedWidgets,
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
   Map<DateTime, List<TodoEntry>> _groupTodosByCompletedDay(
     Iterable<TodoEntry> todos,
   ) {
@@ -1303,7 +1316,9 @@ class _ControlPanelPageState extends State<ControlPanelPage>
     for (final day in days) {
       final todos = groups[day]!
         ..sort((a, b) => todoSortAt(a).compareTo(todoSortAt(b)));
-      final expanded = expandedDays.contains(day);
+      final expanded =
+          expandedDays.contains(day) ||
+          (completed && _isSameDay(day, _startOfDay(DateTime.now())));
       children.add(
         _buildArchiveDayHeader(
           day,
@@ -1337,43 +1352,6 @@ class _ControlPanelPageState extends State<ControlPanelPage>
       const SizedBox(height: 8),
       const Divider(height: 1, color: Color(0xffcfcfcf)),
     ],
-  );
-
-  Widget _buildTodoDateDropHeader(
-    String title,
-    int count, {
-    required DateTime day,
-    required bool completed,
-  }) => DragTarget<TodoEntry>(
-    onAcceptWithDetails: (details) => _dropTodo(details.data, day, completed),
-    builder: (context, candidates, rejected) =>
-        _buildTodoDateHeader(title, count, highlighted: candidates.isNotEmpty),
-  );
-
-  Widget _buildTodoDateHeader(
-    String label,
-    int count, {
-    bool highlighted = false,
-  }) => Container(
-    color: highlighted ? const Color(0x220067c0) : null,
-    padding: const EdgeInsets.only(top: 10, bottom: 4),
-    child: Row(
-      children: [
-        Text(
-          label,
-          style: const TextStyle(
-            color: Color(0xff666666),
-            fontSize: 12,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-        const SizedBox(width: 6),
-        Text(
-          '$count',
-          style: const TextStyle(color: Color(0xff888888), fontSize: 11),
-        ),
-      ],
-    ),
   );
 
   Widget _buildArchiveDayHeader(
@@ -1535,6 +1513,9 @@ class _ControlPanelPageState extends State<ControlPanelPage>
     },
     child: GestureDetector(
       behavior: HitTestBehavior.opaque,
+      onTap: () => setState(() {
+        _selectedTodoId = _selectedTodoId == todo.id ? null : todo.id;
+      }),
       child: AnimatedContainer(
         key: ValueKey('todo-row-background-${todo.id}'),
         duration: const Duration(milliseconds: 100),
@@ -1694,6 +1675,129 @@ class _ControlPanelPageState extends State<ControlPanelPage>
           ],
         ),
       ),
+    ),
+  );
+
+  Widget _buildTodoDetails(TodoEntry todo) => Material(
+    color: Colors.white,
+    child: Padding(
+      padding: const EdgeInsets.fromLTRB(22, 24, 22, 20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  '任务详情',
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+                ),
+              ),
+              IconButton(
+                key: const ValueKey('close-todo-details'),
+                tooltip: '关闭详情',
+                onPressed: () => setState(() => _selectedTodoId = null),
+                icon: const Icon(Icons.close, size: 18),
+              ),
+            ],
+          ),
+          const SizedBox(height: 18),
+          if (todo.completedAt != null)
+            Text(
+              '完成于 ${_formatTodoDateTime(todo.completedAt!)}',
+              style: const TextStyle(color: Color(0xff6b7280)),
+            ),
+          const SizedBox(height: 12),
+          Text(
+            todo.title,
+            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+          ),
+          const Divider(height: 28),
+          if (todo.dueAt != null)
+            _detailLine(
+              Icons.calendar_today_outlined,
+              '截止日期',
+              _formatTodoDateTime(todo.dueAt!),
+            ),
+          if (todo.recurrence != TodoRecurrence.none)
+            _detailLine(
+              Icons.repeat,
+              '循环',
+              todoRecurrenceLabel(todo.recurrence),
+            ),
+          if (todo.reminderEnabled)
+            _detailLine(
+              Icons.notifications_none,
+              '提醒',
+              todo.reminderAt == null
+                  ? '提前 ${todo.reminderOffsetMinutes ?? 0} 分钟'
+                  : _formatTodoDateTime(todo.reminderAt!),
+            ),
+          if (todo.subtasks.isNotEmpty) ...[
+            const SizedBox(height: 14),
+            const Text('子任务', style: TextStyle(fontWeight: FontWeight.w600)),
+            ...todo.subtasks.map(
+              (item) => CheckboxListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                value: item.isCompleted,
+                title: Text(item.title),
+                onChanged: todo.completedAt == null
+                    ? (_) => _toggleSubtask(todo, item)
+                    : null,
+              ),
+            ),
+          ],
+          const Spacer(),
+          if (todo.completedAt != null)
+            OutlinedButton.icon(
+              onPressed: () => _restoreTodo(todo),
+              icon: const Icon(Icons.undo, size: 16),
+              label: const Text('撤销完成'),
+            ),
+          if (todo.completedAt == null &&
+              todo.dueAt != null &&
+              todo.dueAt!.isBefore(_startOfDay(DateTime.now()))) ...[
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: () => _moveTodoToToday(todo),
+              icon: const Icon(Icons.today_outlined, size: 16),
+              label: const Text('移至今天'),
+            ),
+          ],
+          const SizedBox(height: 8),
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              onPressed: () => _requestDeleteTodo(todo),
+              icon: const Icon(Icons.delete_outline, size: 17),
+              label: const Text('删除任务'),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: const Color(0xffb42318),
+              ),
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+
+  Widget _detailLine(IconData icon, String label, String value) => Padding(
+    padding: const EdgeInsets.only(bottom: 12),
+    child: Row(
+      children: [
+        Icon(icon, size: 17, color: const Color(0xff6b7280)),
+        const SizedBox(width: 10),
+        Text(label),
+        const Spacer(),
+        Flexible(
+          child: Text(
+            value,
+            textAlign: TextAlign.right,
+            style: const TextStyle(color: Color(0xff4b5563)),
+          ),
+        ),
+      ],
     ),
   );
 
@@ -2039,49 +2143,20 @@ class _ControlPanelPageState extends State<ControlPanelPage>
   );
 }
 
-class _TodoViewButton extends StatelessWidget {
-  const _TodoViewButton({
-    required this.label,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(right: 6),
-    child: TextButton(
-      onPressed: onTap,
-      style: TextButton.styleFrom(
-        foregroundColor: selected
-            ? const Color(0xff0078d4)
-            : const Color(0xff4b5563),
-        backgroundColor: selected
-            ? const Color(0xffeff6ff)
-            : Colors.transparent,
-        shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.all(Radius.circular(4)),
-        ),
-      ),
-      child: RichText(
-        text: TextSpan(text: label, style: DefaultTextStyle.of(context).style),
-      ),
-    ),
-  );
-}
-
 class _NavigationPane extends StatelessWidget {
-  const _NavigationPane({required this.selected, required this.onSelected});
+  const _NavigationPane({
+    required this.selected,
+    required this.onSelected,
+    required this.counts,
+  });
 
   final _PanelSection selected;
   final ValueChanged<_PanelSection> onSelected;
+  final Map<_PanelSection, int> counts;
 
   @override
   Widget build(BuildContext context) => SizedBox(
-    width: 220,
+    width: 196,
     child: ColoredBox(
       color: const Color(0xfff3f4f6),
       child: Padding(
@@ -2104,22 +2179,41 @@ class _NavigationPane extends StatelessWidget {
             _NavigationItem(
               key: const ValueKey('todo-tab'),
               icon: Icons.check_box_outlined,
-              label: 'Todo',
-              selected: selected == _PanelSection.todo,
-              onTap: () => onSelected(_PanelSection.todo),
+              label: '今天',
+              count: counts[_PanelSection.today] ?? 0,
+              selected: selected == _PanelSection.today,
+              onTap: () => onSelected(_PanelSection.today),
             ),
             const SizedBox(height: 4),
             _NavigationItem(
-              key: const ValueKey('all-tasks-tab'),
-              icon: Icons.list_alt_outlined,
-              /*
-              label: '所有任务',
-              */
-              label: '所有任务',
-              selected: selected == _PanelSection.allTasks,
-              onTap: () => onSelected(_PanelSection.allTasks),
+              key: const ValueKey('earlier-tab'),
+              icon: Icons.access_time_outlined,
+              label: '较早前',
+              count: counts[_PanelSection.earlier] ?? 0,
+              selected: selected == _PanelSection.earlier,
+              onTap: () => onSelected(_PanelSection.earlier),
             ),
             const SizedBox(height: 4),
+            _NavigationItem(
+              key: const ValueKey('planned-tab'),
+              icon: Icons.calendar_today_outlined,
+              label: '计划',
+              count: counts[_PanelSection.planned] ?? 0,
+              selected: selected == _PanelSection.planned,
+              onTap: () => onSelected(_PanelSection.planned),
+            ),
+            const SizedBox(height: 4),
+            _NavigationItem(
+              key: const ValueKey('completed-tab'),
+              icon: Icons.task_alt_outlined,
+              label: '已完成',
+              count: counts[_PanelSection.completed] ?? 0,
+              selected: selected == _PanelSection.completed,
+              onTap: () => onSelected(_PanelSection.completed),
+            ),
+            const Spacer(),
+            const Divider(height: 1, indent: 18, endIndent: 18),
+            const SizedBox(height: 8),
             _NavigationItem(
               key: const ValueKey('settings-tab'),
               icon: Icons.settings_outlined,
@@ -2215,6 +2309,7 @@ class _NavigationItem extends StatelessWidget {
   const _NavigationItem({
     required this.icon,
     required this.label,
+    this.count,
     required this.selected,
     required this.onTap,
     super.key,
@@ -2222,6 +2317,7 @@ class _NavigationItem extends StatelessWidget {
 
   final IconData icon;
   final String label;
+  final int? count;
   final bool selected;
   final VoidCallback onTap;
 
@@ -2250,16 +2346,33 @@ class _NavigationItem extends StatelessWidget {
                   : const Color(0xff4b5563),
             ),
             const SizedBox(width: 12),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 14,
-                fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                color: selected
-                    ? const Color(0xff0078d4)
-                    : const Color(0xff4b5563),
+            Expanded(
+              child: Text(
+                label,
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                  color: selected
+                      ? const Color(0xff0078d4)
+                      : const Color(0xff4b5563),
+                ),
               ),
             ),
+            if (count != null && count! > 0)
+              Padding(
+                padding: const EdgeInsets.only(right: 14),
+                child: Text(
+                  '$count',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: label == '较早前'
+                        ? const Color(0xffb45353)
+                        : selected
+                        ? const Color(0xff0078d4)
+                        : const Color(0xff6b7280),
+                  ),
+                ),
+              ),
           ],
         ),
       ),
@@ -2484,6 +2597,10 @@ class _SettingRow extends StatelessWidget {
 
 enum TodoRecurrence { none, daily, weekly, monthly }
 
+enum TodoDueAtSource { user, recurrence }
+
+enum TodoCategory { today, earlier, planned, completedToday, completedHistory }
+
 TodoEntry? nextRecurringTodo(
   TodoEntry todo,
   Iterable<TodoEntry> todos, [
@@ -2503,8 +2620,7 @@ TodoEntry? nextRecurringTodo(
         item.id != todo.id &&
         item.recurrenceSeriesId == seriesId &&
         item.completedAt == null &&
-        item.dueAt != null &&
-        _isSameDay(item.dueAt!, nextDate),
+        item.generatedByCompletion,
   );
   if (alreadyGenerated) return null;
   return TodoEntry(
@@ -2513,6 +2629,7 @@ TodoEntry? nextRecurringTodo(
     createdAt: nextDate,
     recurrence: todo.recurrence,
     dueAt: _defaultTodoDueDate(nextDate, todo.recurrence),
+    dueAtSource: TodoDueAtSource.recurrence,
     recurrenceSeriesId: seriesId,
     generatedFromTodoId: todo.id,
     generatedByCompletion: true,
@@ -2592,13 +2709,23 @@ List<TodoEntry> materializeDueRecurringTodos(
         title: template.title,
         createdAt: today,
         dueAt: _defaultTodoDueDate(today, template.recurrence),
+        dueAtSource: TodoDueAtSource.recurrence,
         recurrence: template.recurrence,
         recurrenceSeriesId: entry.key,
+        generatedFromTodoId: template.id,
+        generatedByCompletion: true,
         subtasks: template.subtasks
             .map((subtask) => subtask.copyWith(isCompleted: false))
             .toList(),
       ),
     );
+    final generated = todos.last;
+    final templateIndex = todos.indexWhere((todo) => todo.id == template.id);
+    if (templateIndex >= 0) {
+      todos[templateIndex] = todos[templateIndex].copyWith(
+        generatedNextTodoId: generated.id,
+      );
+    }
   }
   return todos;
 }
@@ -2623,6 +2750,7 @@ class TodoEntry {
     this.recurrence = TodoRecurrence.none,
     this.subtasks = const [],
     this.dueAt,
+    this.dueAtSource = TodoDueAtSource.user,
     this.recurrenceSeriesId,
     this.recurrenceNextEligibleAt,
     this.generatedFromTodoId,
@@ -2643,6 +2771,7 @@ class TodoEntry {
   final TodoRecurrence recurrence;
   final List<TodoSubtask> subtasks;
   final DateTime? dueAt;
+  final TodoDueAtSource dueAtSource;
   final String? recurrenceSeriesId;
   final DateTime? recurrenceNextEligibleAt;
   final int? generatedFromTodoId;
@@ -2663,8 +2792,11 @@ class TodoEntry {
     TodoRecurrence? recurrence,
     List<TodoSubtask>? subtasks,
     DateTime? dueAt,
+    TodoDueAtSource? dueAtSource,
+    bool clearDueAt = false,
     String? recurrenceSeriesId,
     DateTime? recurrenceNextEligibleAt,
+    bool clearRecurrenceNextEligibleAt = false,
     int? generatedFromTodoId,
     int? generatedNextTodoId,
     bool? generatedByCompletion,
@@ -2683,10 +2815,12 @@ class TodoEntry {
     completedAt: clearCompletedAt ? null : completedAt ?? this.completedAt,
     recurrence: recurrence ?? this.recurrence,
     subtasks: subtasks ?? this.subtasks,
-    dueAt: dueAt ?? this.dueAt,
+    dueAt: clearDueAt ? null : dueAt ?? this.dueAt,
+    dueAtSource: dueAtSource ?? this.dueAtSource,
     recurrenceSeriesId: recurrenceSeriesId ?? this.recurrenceSeriesId,
-    recurrenceNextEligibleAt:
-        recurrenceNextEligibleAt ?? this.recurrenceNextEligibleAt,
+    recurrenceNextEligibleAt: clearRecurrenceNextEligibleAt
+        ? null
+        : recurrenceNextEligibleAt ?? this.recurrenceNextEligibleAt,
     generatedFromTodoId: generatedFromTodoId ?? this.generatedFromTodoId,
     generatedNextTodoId: clearGeneratedNextTodoId
         ? null
@@ -2713,13 +2847,17 @@ class TodoEntry {
       (value) => value.name == json['recurrence'],
       orElse: () => TodoRecurrence.none,
     );
+    final dueAtSource = TodoDueAtSource.values.firstWhere(
+      (value) => value.name == json['dueAtSource'],
+      orElse: () => TodoDueAtSource.user,
+    );
     return TodoEntry(
       id: json['id'] as int,
       title: json['title'] as String,
       createdAt: createdAt ?? DateTime.now(),
       sortOrder: sortOrder,
-      dueAt:
-          dueAt ?? _defaultTodoDueDate(createdAt ?? DateTime.now(), recurrence),
+      dueAt: dueAt,
+      dueAtSource: dueAtSource,
       completedAt: completedAt,
       recurrence: recurrence,
       subtasks: (json['subtasks'] as List<dynamic>? ?? const [])
@@ -2749,6 +2887,7 @@ class TodoEntry {
     'recurrenceNextEligibleAt': recurrenceNextEligibleAt?.toIso8601String(),
     'subtasks': subtasks.map((subtask) => subtask.toJson()).toList(),
     'dueAt': dueAt?.toIso8601String(),
+    'dueAtSource': dueAtSource.name,
     'recurrenceSeriesId': recurrenceSeriesId,
     'generatedFromTodoId': generatedFromTodoId,
     'generatedNextTodoId': generatedNextTodoId,
@@ -2947,9 +3086,7 @@ DateTime todoSortAt(TodoEntry todo) => todo.sortOrder ?? todo.createdAt;
 
 bool _todayTodosAreCompleted(Iterable<TodoEntry> todos, [DateTime? now]) {
   final today = now ?? DateTime.now();
-  final todayTodos = todos.where(
-    (todo) => _isSameDay(todo.dueAt ?? todo.createdAt, today),
-  );
+  final todayTodos = todayPanelTodos(todos, today);
   return todayTodos.isNotEmpty &&
       todayTodos.every((todo) => todo.completedAt != null);
 }
@@ -2982,24 +3119,140 @@ DateTime _defaultTodoDueDate(DateTime value, TodoRecurrence recurrence) =>
       TodoRecurrence.none || TodoRecurrence.daily => _endOfDay(value),
     };
 
-DateTime _bubbleTodoDueDate(DateTime value, TodoRecurrence recurrence) =>
-    _defaultTodoDueDate(value, recurrence);
-
-List<TodoEntry> visibleTodayTodos(Iterable<TodoEntry> todos, DateTime today) =>
+List<TodoEntry> todayPanelTodos(Iterable<TodoEntry> todos, DateTime today) =>
     todos
         .where(
           (todo) =>
-              todo.completedAt == null &&
-              _isSameDay(todo.dueAt ?? todo.createdAt, today),
+              (todo.completedAt == null &&
+                  (todo.dueAt == null || _isSameDay(todo.dueAt!, today))) ||
+              (todo.completedAt != null &&
+                  _isSameDay(todo.completedAt!, today)),
         )
         .toList(growable: false);
 
-List<TodoEntry> visibleBubbleTodayTodos(
-  Iterable<TodoEntry> todos,
-  DateTime today,
-) => todos
-    .where((todo) => _isSameDay(todo.dueAt ?? todo.createdAt, today))
+List<TodoEntry> earlierTodos(Iterable<TodoEntry> todos, DateTime today) => todos
+    .where(
+      (todo) =>
+          todo.completedAt == null &&
+          todo.dueAt != null &&
+          todo.dueAt!.isBefore(_startOfDay(today)),
+    )
     .toList(growable: false);
+
+List<TodoEntry> plannedTodos(Iterable<TodoEntry> todos, DateTime today) => todos
+    .where(
+      (todo) =>
+          todo.completedAt == null &&
+          todo.dueAt != null &&
+          todo.dueAt!.isAfter(_endOfDay(today)),
+    )
+    .toList(growable: false);
+
+List<TodoEntry> visibleBubbleTodos(Iterable<TodoEntry> todos, DateTime today) {
+  final cutoff = _startOfDay(today).subtract(const Duration(days: 7));
+  final visible = todos
+      .where(
+        (todo) =>
+            (todo.completedAt == null &&
+                (todo.dueAt == null ||
+                    _isSameDay(todo.dueAt!, today) ||
+                    (todo.dueAt!.isBefore(_startOfDay(today)) &&
+                        todo.dueAt!.isAfter(cutoff)))) ||
+            (todo.completedAt != null && _isSameDay(todo.completedAt!, today)),
+      )
+      .toList();
+  visible.sort((a, b) => compareBubbleTodos(a, b, today));
+  return visible;
+}
+
+int compareBubbleTodos(TodoEntry a, TodoEntry b, DateTime today) {
+  final ac = todoCategory(a, today);
+  final bc = todoCategory(b, today);
+  if (ac != bc) {
+    if (ac == TodoCategory.completedToday) return 1;
+    if (bc == TodoCategory.completedToday) return -1;
+    if (ac == TodoCategory.earlier) return -1;
+    if (bc == TodoCategory.earlier) return 1;
+  }
+  if (ac == TodoCategory.earlier && bc == TodoCategory.earlier) {
+    return a.dueAt!.compareTo(b.dueAt!);
+  }
+  if (ac == TodoCategory.completedToday && bc == TodoCategory.completedToday) {
+    return a.completedAt!.compareTo(b.completedAt!);
+  }
+  if (a.dueAt != null && b.dueAt != null) {
+    return a.dueAt!.compareTo(b.dueAt!);
+  }
+  return todoSortAt(a).compareTo(todoSortAt(b));
+}
+
+TodoCategory todoCategory(TodoEntry todo, DateTime today) {
+  if (todo.completedAt != null) {
+    return _isSameDay(todo.completedAt!, today)
+        ? TodoCategory.completedToday
+        : TodoCategory.completedHistory;
+  }
+  if (todo.dueAt == null || _isSameDay(todo.dueAt!, today)) {
+    return TodoCategory.today;
+  }
+  return todo.dueAt!.isBefore(_startOfDay(today))
+      ? TodoCategory.earlier
+      : TodoCategory.planned;
+}
+
+List<TodoEntry> completeTodoAndGenerateNext(
+  List<TodoEntry> todos,
+  int todoId,
+  DateTime completedAt,
+) {
+  final index = todos.indexWhere((item) => item.id == todoId);
+  if (index < 0) return todos;
+  final todo = todos[index];
+  if (todo.completedAt != null) return todos;
+  todos[index] = todo.copyWith(
+    completedAt: completedAt,
+    recurrenceSeriesId: todo.recurrence == TodoRecurrence.none
+        ? null
+        : todo.recurrenceSeriesId ?? todo.id.toString(),
+    recurrenceNextEligibleAt: nextRecurringEligibleAt(todo, completedAt),
+    remindedAt: completedAt,
+  );
+  if (todo.recurrence != TodoRecurrence.none) {
+    final next = nextRecurringTodo(todos[index], todos, completedAt);
+    if (next != null) {
+      todos.add(next);
+      todos[index] = todos[index].copyWith(generatedNextTodoId: next.id);
+    }
+  }
+  return todos;
+}
+
+List<TodoEntry> restoreTodoAndRemoveGeneratedNext(
+  List<TodoEntry> todos,
+  int todoId,
+) {
+  final index = todos.indexWhere((item) => item.id == todoId);
+  if (index < 0) return todos;
+  final todo = todos[index];
+  final generatedId = todo.generatedNextTodoId;
+  todos[index] = todo.copyWith(
+    clearCompletedAt: true,
+    clearRecurrenceNextEligibleAt: true,
+    clearGeneratedNextTodoId: true,
+    clearRemindedAt:
+        todo.reminderAt != null && todo.reminderAt!.isAfter(DateTime.now()),
+  );
+  if (generatedId != null) {
+    todos.removeWhere(
+      (item) =>
+          item.id == generatedId &&
+          item.generatedFromTodoId == todo.id &&
+          item.recurrenceSeriesId == todo.recurrenceSeriesId &&
+          item.generatedByCompletion,
+    );
+  }
+  return todos;
+}
 
 DateTime reminderTimeFor(TodoEntry todo) {
   final dueAt = _startOfDay(todo.dueAt ?? todo.createdAt);
@@ -3019,6 +3272,9 @@ String _formatTodoDate(DateTime value) {
   final day = value.day.toString().padLeft(2, '0');
   return '${value.year}/$month/$day';
 }
+
+String _formatTodoDateTime(DateTime value) =>
+    '${_formatTodoDate(value)} ${value.hour.toString().padLeft(2, '0')}:${value.minute.toString().padLeft(2, '0')}';
 
 class _TodoEmptyState extends StatelessWidget {
   const _TodoEmptyState(this.message);

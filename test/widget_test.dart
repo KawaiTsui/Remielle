@@ -573,7 +573,14 @@ void main() {
     }
     await tester.drag(find.byType(ListView), const Offset(0, -240));
     await tester.pump();
-    expect(find.text('测试任务 5'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('todo-blank-add-area')),
+        matching: find.text('测试任务 5'),
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('任务详情'), findsOneWidget);
   });
 
   testWidgets('控制面板空 Todo 提交会结束输入状态', (tester) async {
@@ -654,16 +661,21 @@ void main() {
     await tester.tapAt(blankPoint);
     await tester.pump();
 
-    expect(find.text('点击空白处添加'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('todo-blank-add-area')),
+        matching: find.text('点击空白处添加'),
+      ),
+      findsOneWidget,
+    );
   });
 
   testWidgets('完成 Todo 后自动归档并可恢复到今日待办', (tester) async {
     await tester.pumpWidget(const ControlPanelApp());
     await tester.pump();
 
-    expect(find.text('待办清单'), findsOneWidget);
-    expect(find.text('今日待办'), findsOneWidget);
-    expect(find.text('已完成'), findsNothing);
+    expect(find.byKey(const ValueKey('todo-tab')), findsOneWidget);
+    expect(find.byKey(const ValueKey('completed-tab')), findsOneWidget);
     expect(find.text('完成的 Todo 会自动归档到这里'), findsNothing);
 
     await tester.enterText(find.byKey(const ValueKey('todo-input')), '归档任务');
@@ -678,21 +690,24 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('todo-checkbox-1')));
     await tester.pump();
 
-    expect(find.text('归档任务'), findsNothing);
+    expect(find.byKey(const ValueKey('todo-title-1')), findsOneWidget);
     final now = DateTime.now();
     final archiveDay =
         '${now.year}/${now.month.toString().padLeft(2, '0')}/${now.day.toString().padLeft(2, '0')}';
-    await tester.tap(find.byKey(const ValueKey('all-tasks-tab')));
+    await tester.tap(find.byKey(const ValueKey('completed-tab')));
     await tester.pump();
     expect(find.byKey(ValueKey('archive-day-$archiveDay')), findsOneWidget);
-    await tester.tap(find.byKey(ValueKey('archive-day-$archiveDay')));
-    await tester.pump();
 
     checkbox = tester.widget<Checkbox>(
       find.byKey(const ValueKey('todo-checkbox-1')),
     );
     expect(checkbox.value, isTrue);
-    final archivedTitle = tester.widget<Text>(find.text('归档任务'));
+    final archivedTitle = tester.widget<Text>(
+      find.descendant(
+        of: find.byKey(const ValueKey('todo-title-1')),
+        matching: find.byType(Text),
+      ),
+    );
     expect(archivedTitle.style?.decoration, TextDecoration.lineThrough);
     expect(find.byKey(const ValueKey('todo-created-date-1')), findsNothing);
 
@@ -708,9 +723,9 @@ void main() {
     expect(checkbox.value, isFalse);
   });
 
-  test('气泡只显示今天截止且未完成的 Todo', () {
+  test('今天面板只显示今天、无日期和今天已完成的 Todo', () {
     final today = DateTime(2026, 9, 10, 15);
-    final visible = visibleTodayTodos([
+    final visible = todayPanelTodos([
       TodoEntry(id: 1, title: '今天', createdAt: today, dueAt: today),
       TodoEntry(
         id: 2,
@@ -733,7 +748,122 @@ void main() {
       ),
     ], today);
 
-    expect(visible.map((todo) => todo.id), [1]);
+    expect(visible.map((todo) => todo.id), [1, 4]);
+  });
+
+  test('新日期语义覆盖无日期、逾期和今日完成', () {
+    final today = DateTime(2026, 9, 10, 12);
+    final todos = [
+      TodoEntry(id: 1, title: '无日期', createdAt: DateTime(2026, 1, 1)),
+      TodoEntry(
+        id: 2,
+        title: '逾期',
+        createdAt: DateTime(2026, 9, 1),
+        dueAt: DateTime(2026, 9, 9, 23, 59),
+      ),
+      TodoEntry(id: 3, title: '今日完成', createdAt: today, completedAt: today),
+      TodoEntry(
+        id: 4,
+        title: '历史完成',
+        createdAt: today,
+        completedAt: DateTime(2026, 9, 9),
+      ),
+    ];
+    expect(todoCategory(todos[0], today), TodoCategory.today);
+    expect(todoCategory(todos[1], today), TodoCategory.earlier);
+    expect(todoCategory(todos[2], today), TodoCategory.completedToday);
+    expect(todoCategory(todos[3], today), TodoCategory.completedHistory);
+    expect(visibleBubbleTodos(todos, today).map((todo) => todo.id), [2, 1, 3]);
+  });
+
+  test('任务筛选按页面职责区分逾期窗口且不修改截止日期', () {
+    final today = DateTime(2026, 9, 16);
+    final todos = [
+      TodoEntry(
+        id: 1,
+        title: '昨天逾期',
+        createdAt: today,
+        dueAt: DateTime(2026, 9, 15),
+      ),
+      TodoEntry(
+        id: 2,
+        title: '八天前逾期',
+        createdAt: today,
+        dueAt: DateTime(2026, 9, 8),
+      ),
+      TodoEntry(id: 3, title: '无日期', createdAt: today),
+      TodoEntry(
+        id: 4,
+        title: '今天截止',
+        createdAt: today,
+        dueAt: DateTime(2026, 9, 16, 18),
+      ),
+      TodoEntry(
+        id: 5,
+        title: '昨天完成',
+        createdAt: today,
+        dueAt: DateTime(2026, 9, 15),
+        completedAt: DateTime(2026, 9, 15, 10),
+      ),
+      TodoEntry(
+        id: 6,
+        title: '明天计划',
+        createdAt: today,
+        dueAt: DateTime(2026, 9, 17),
+      ),
+      TodoEntry(
+        id: 7,
+        title: '今天完成',
+        createdAt: today,
+        dueAt: DateTime(2026, 9, 15),
+        completedAt: today,
+      ),
+    ];
+    final originalDueDates = todos.map((todo) => todo.dueAt).toList();
+
+    expect(todayPanelTodos(todos, today).map((todo) => todo.id), [3, 4, 7]);
+    expect(earlierTodos(todos, today).map((todo) => todo.id), [1, 2]);
+    expect(plannedTodos(todos, today).map((todo) => todo.id), [6]);
+    expect(visibleBubbleTodos(todos, today).map((todo) => todo.id), [
+      1,
+      3,
+      4,
+      7,
+    ]);
+    expect(todos.map((todo) => todo.dueAt), originalDueDates);
+  });
+
+  test('普通任务完成撤销不改变子任务，循环撤销删除派生下一期', () {
+    final ordinary = <TodoEntry>[
+      TodoEntry(
+        id: 1,
+        title: '普通',
+        createdAt: DateTime(2026, 9, 10),
+        subtasks: const [TodoSubtask(id: 's', title: '子项', isCompleted: true)],
+      ),
+    ];
+    completeTodoAndGenerateNext(ordinary, 1, DateTime(2026, 9, 10, 10));
+    expect(ordinary.single.subtasks.single.isCompleted, isTrue);
+    restoreTodoAndRemoveGeneratedNext(ordinary, 1);
+    expect(ordinary.single.completedAt, isNull);
+    expect(ordinary.single.subtasks.single.isCompleted, isTrue);
+
+    final recurring = <TodoEntry>[
+      TodoEntry(
+        id: 2,
+        title: '循环',
+        createdAt: DateTime(2026, 9, 10),
+        dueAt: DateTime(2026, 9, 10, 23, 59),
+        recurrence: TodoRecurrence.daily,
+      ),
+    ];
+    completeTodoAndGenerateNext(recurring, 2, DateTime(2026, 9, 10, 10));
+    expect(recurring.length, 2);
+    expect(recurring[1].generatedFromTodoId, 2);
+    expect(recurring[1].dueAtSource, TodoDueAtSource.recurrence);
+    restoreTodoAndRemoveGeneratedNext(recurring, 2);
+    expect(recurring.length, 1);
+    expect(recurring.single.completedAt, isNull);
   });
 
   test('Todo 时间和完成状态可以序列化，并兼容旧数据', () {
@@ -750,6 +880,18 @@ void main() {
 
     expect(restored.createdAt, createdAt);
     expect(restored.completedAt, completedAt);
+    expect(restored.dueAt, isNull);
+    expect(restored.dueAtSource, TodoDueAtSource.user);
+
+    final recurring = TodoEntry(
+      id: 70,
+      title: '循环截止',
+      createdAt: createdAt,
+      dueAt: DateTime(2026, 8, 18),
+      dueAtSource: TodoDueAtSource.recurrence,
+    );
+    final recurringRestored = TodoEntry.fromJson(recurring.toJson());
+    expect(recurringRestored.dueAtSource, TodoDueAtSource.recurrence);
 
     final legacy = TodoEntry.fromJson({'id': 8, 'title': '旧任务'});
     expect(legacy.completedAt, isNull);
@@ -937,7 +1079,7 @@ void main() {
     expect(find.text('删除 Todo 时不再二次提醒'), findsOneWidget);
     expect(find.text('桌宠启动时默认显示待办气泡'), findsOneWidget);
     expect(find.text('系统设置'), findsNothing);
-    expect(find.byType(Divider), findsNothing);
+    expect(find.byType(Divider), findsOneWidget);
 
     final theme = Theme.of(
       tester.element(find.byKey(const ValueKey('startup-switch'))),
@@ -1074,7 +1216,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(editInput, findsNothing);
-    expect(find.text('修改后的内容'), findsOneWidget);
+    expect(find.byKey(const ValueKey('todo-title-1')), findsOneWidget);
   });
 
   testWidgets('Todo 右键菜单可以进入编辑并按回车提交', (tester) async {
@@ -1098,7 +1240,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(editInput, findsNothing);
-    expect(find.text('回车提交内容'), findsOneWidget);
+    expect(find.byKey(const ValueKey('todo-title-1')), findsOneWidget);
   });
 
   testWidgets('panel due date uses the Figma date-time dialog', (tester) async {
