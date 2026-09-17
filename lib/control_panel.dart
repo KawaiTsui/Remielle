@@ -198,7 +198,7 @@ class _ControlPanelPageState extends State<ControlPanelPage>
 
   Future<void> _refreshTodosFromDisk() async {
     final data = await _PanelDataStore.load();
-    if (!mounted || _editingTodoId != null) return;
+    if (!mounted || _editingTodoId != null || _editingSubtaskId != null) return;
     setState(() {
       _todos
         ..clear()
@@ -468,6 +468,7 @@ class _ControlPanelPageState extends State<ControlPanelPage>
   Future<void> _startEditing(TodoEntry todo) async {
     if (_editingTodoId == todo.id) return;
     if (_editingTodoId != null) _finishEditing();
+    if (_editingSubtaskId != null) await _finishEditingSubtask();
     _editController.text = todo.title;
     setState(() => _editingTodoId = todo.id);
     await WidgetsBinding.instance.endOfFrame;
@@ -510,6 +511,7 @@ class _ControlPanelPageState extends State<ControlPanelPage>
     if (_editingSubtaskParentId == todo.id && _editingSubtaskId == subtask.id) {
       return;
     }
+    if (_editingSubtaskId != null) await _finishEditingSubtask();
     _editController.text = subtask.title;
     setState(() {
       _editingSubtaskParentId = todo.id;
@@ -989,6 +991,8 @@ class _ControlPanelPageState extends State<ControlPanelPage>
     _closing = true;
     if (_editingTodoId != null) {
       _finishEditing();
+    } else if (_editingSubtaskId != null) {
+      await _finishEditingSubtask();
     } else {
       _endInputSession();
     }
@@ -1017,6 +1021,7 @@ class _ControlPanelPageState extends State<ControlPanelPage>
           counts: _navigationCounts(),
           onSelected: (section) {
             if (_editingTodoId != null) _finishEditing();
+            if (_editingSubtaskId != null) _finishEditingSubtask();
             setState(() => _section = section);
           },
         ),
@@ -1070,6 +1075,8 @@ class _ControlPanelPageState extends State<ControlPanelPage>
     onTap: () {
       if (_editingTodoId != null) {
         _finishEditing();
+      } else if (_editingSubtaskId != null) {
+        _finishEditingSubtask();
       } else {
         _addTodo();
       }
@@ -1099,55 +1106,82 @@ class _ControlPanelPageState extends State<ControlPanelPage>
                             minHeight: 42,
                             maxHeight: 42,
                           ),
-                          suffixIcon: _RecurrenceInputButton(
-                            visible: _todoController.text.isNotEmpty,
-                            value: _newTodoRecurrence,
-                            onChanged: (value) => setState(() {
-                              _newTodoRecurrence = value;
-                              if (value != TodoRecurrence.none &&
-                                  _newTodoDueAt == null) {
-                                _newTodoDueAt = _defaultTodoDueDate(
-                                  DateTime.now(),
-                                  value,
-                                );
-                              }
-                            }),
-                          ),
+                          suffixIconConstraints: _todoController.text.isEmpty
+                              ? null
+                              : const BoxConstraints(
+                                  minWidth: 120,
+                                  minHeight: 42,
+                                ),
+                          suffixIcon: _todoController.text.isEmpty
+                              ? null
+                              : Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    _RecurrenceInputButton(
+                                      visible: true,
+                                      value: _newTodoRecurrence,
+                                      onChanged: (value) => setState(() {
+                                        _newTodoRecurrence = value;
+                                        if (value != TodoRecurrence.none &&
+                                            _newTodoDueAt == null) {
+                                          _newTodoDueAt = _defaultTodoDueDate(
+                                            DateTime.now(),
+                                            value,
+                                          );
+                                        }
+                                      }),
+                                    ),
+                                    IconButton(
+                                      key: const ValueKey(
+                                        'todo-due-date-button',
+                                      ),
+                                      tooltip: '选择截止日期',
+                                      onPressed: _pickNewTodoDueDate,
+                                      icon: const Icon(
+                                        Icons.event_outlined,
+                                        size: 18,
+                                      ),
+                                    ),
+                                    PopupMenuButton<String>(
+                                      key: const ValueKey(
+                                        'todo-reminder-button',
+                                      ),
+                                      tooltip: '提醒',
+                                      onSelected: (value) =>
+                                          _setReminderPreset(value: value),
+                                      itemBuilder: (_) => [
+                                        PopupMenuItem(
+                                          value: 'later',
+                                          child: Text(
+                                            '今天晚些时候（${_laterReminderLabel()}）',
+                                          ),
+                                        ),
+                                        const PopupMenuItem(
+                                          value: 'tomorrow',
+                                          child: Text('明天 9:00'),
+                                        ),
+                                        const PopupMenuItem(
+                                          value: 'nextWeek',
+                                          child: Text('下周 9:00'),
+                                        ),
+                                        const PopupMenuItem(
+                                          value: 'custom',
+                                          child: Text('自定义日期和时间'),
+                                        ),
+                                      ],
+                                      icon: Icon(
+                                        _newTodoReminderOffsetMinutes == null
+                                            ? Icons.notifications_none_outlined
+                                            : Icons
+                                                  .notifications_active_outlined,
+                                        size: 18,
+                                      ),
+                                    ),
+                                  ],
+                                ),
                         ),
                         textInputAction: TextInputAction.done,
                         onSubmitted: (_) => _addTodo(),
-                      ),
-                    ),
-                    IconButton(
-                      key: const ValueKey('todo-due-date-button'),
-                      tooltip: '选择截止日期',
-                      onPressed: _pickNewTodoDueDate,
-                      icon: const Icon(Icons.calendar_today_outlined, size: 17),
-                    ),
-                    PopupMenuButton<String>(
-                      key: const ValueKey('todo-reminder-button'),
-                      tooltip: '提醒',
-                      onSelected: (value) => _setReminderPreset(value: value),
-                      itemBuilder: (_) => [
-                        PopupMenuItem(
-                          value: 'later',
-                          child: Text('今天晚些时候（${_laterReminderLabel()}）'),
-                        ),
-                        PopupMenuItem(
-                          value: 'tomorrow',
-                          child: Text('明天 9:00'),
-                        ),
-                        PopupMenuItem(
-                          value: 'nextWeek',
-                          child: Text('下周 9:00'),
-                        ),
-                        PopupMenuItem(value: 'custom', child: Text('自定义日期和时间')),
-                      ],
-                      icon: Icon(
-                        _newTodoReminderOffsetMinutes == null
-                            ? Icons.notifications_none_outlined
-                            : Icons.notifications_active_outlined,
-                        size: 18,
                       ),
                     ),
                   ],
@@ -1215,17 +1249,11 @@ class _ControlPanelPageState extends State<ControlPanelPage>
       if (done.isEmpty) children.add(const _TodoEmptyState('今天还没有完成的任务'));
     } else if (_section == _PanelSection.earlier) {
       final overdue = earlierTodos(_todos, today)
-        ..sort((a, b) => a.dueAt!.compareTo(b.dueAt!));
-      DateTime? lastDay;
-      for (final todo in overdue) {
-        final day = _startOfDay(todo.dueAt!);
-        if (lastDay == null || !_isSameDay(lastDay, day)) {
-          final days = today.difference(day).inDays;
-          children.add(_buildTodoSectionHeader('逾期 $days 天'));
-          lastDay = day;
-        }
-        children.add(_buildTodoRow(todo, compact: true));
-      }
+        ..sort((a, b) => b.dueAt!.compareTo(a.dueAt!));
+      children.add(_buildTodoSectionHeader('逾期'));
+      children.addAll(
+        overdue.map((todo) => _buildTodoRow(todo, compact: true)),
+      );
       if (overdue.isEmpty) children.add(const _TodoEmptyState('没有逾期未完成任务'));
     } else if (_section == _PanelSection.planned) {
       final planned = plannedTodos(_todos, today)
@@ -1440,12 +1468,7 @@ class _ControlPanelPageState extends State<ControlPanelPage>
             : _makeSubtask(details.data as TodoEntry, todo),
         builder: (context, candidates, rejected) => Stack(
           children: [
-            _buildTodoRowBody(
-              todo,
-              completed: completed,
-              includeSubtasks: false,
-              titleDraggable: true,
-            ),
+            _buildTodoRowBody(todo, completed: completed, titleDraggable: true),
             if (candidates.isNotEmpty)
               Positioned.fill(
                 child: DecoratedBox(
@@ -1473,6 +1496,8 @@ class _ControlPanelPageState extends State<ControlPanelPage>
       ),
       if (todo.subtasks.isNotEmpty && _expandedSubtaskTodoIds.contains(todo.id))
         _buildControlPanelSubtasks(todo, completed),
+      if (!completed && _addingSubtaskTodoId == todo.id)
+        _buildControlPanelSubtaskEditor(todo),
       DragTarget<Object>(
         onWillAcceptWithDetails: (details) =>
             (details.data is TodoEntry &&
@@ -1502,7 +1527,6 @@ class _ControlPanelPageState extends State<ControlPanelPage>
   Widget _buildTodoRowBody(
     TodoEntry todo, {
     required bool completed,
-    bool includeSubtasks = true,
     bool titleDraggable = false,
   }) => MouseRegion(
     key: ValueKey('todo-row-${todo.id}'),
@@ -1643,14 +1667,6 @@ class _ControlPanelPageState extends State<ControlPanelPage>
                           ],
                         ),
                       ),
-                    if (includeSubtasks &&
-                        todo.subtasks.isNotEmpty &&
-                        _expandedSubtaskTodoIds.contains(todo.id))
-                      _buildControlPanelSubtasks(todo, completed),
-                    if (includeSubtasks &&
-                        !completed &&
-                        _addingSubtaskTodoId == todo.id)
-                      _buildControlPanelSubtaskEditor(todo),
                   ],
                 ),
               ),
@@ -1829,6 +1845,7 @@ class _ControlPanelPageState extends State<ControlPanelPage>
                           subtask,
                           details.globalPosition,
                         ),
+                        onDoubleTap: () => _startEditingSubtask(todo, subtask),
                         child: Row(
                           children: [
                             Checkbox(
@@ -1855,6 +1872,8 @@ class _ControlPanelPageState extends State<ControlPanelPage>
                                       ),
                                       textInputAction: TextInputAction.done,
                                       onSubmitted: (_) =>
+                                          _finishEditingSubtask(),
+                                      onTapOutside: (_) =>
                                           _finishEditingSubtask(),
                                     )
                                   : Text(
@@ -1911,7 +1930,7 @@ class _ControlPanelPageState extends State<ControlPanelPage>
     final title = GestureDetector(
       key: ValueKey('todo-title-${todo.id}'),
       behavior: HitTestBehavior.opaque,
-      onTap: completed ? null : () => _startEditing(todo),
+      onDoubleTap: completed ? null : () => _startEditing(todo),
       onSecondaryTapDown: (details) =>
           _showTodoMenu(todo, details.globalPosition),
       child: Align(

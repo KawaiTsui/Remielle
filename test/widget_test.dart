@@ -188,6 +188,28 @@ void main() {
       find.byKey(const ValueKey('bubble-date-time-confirm-button')),
       findsOneWidget,
     );
+    expect(
+      find.byKey(const ValueKey('bubble-date-time-cancel-button')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: picker, matching: find.byIcon(Icons.close)),
+      findsNothing,
+    );
+
+    await tester.tap(
+      find.byKey(const ValueKey('bubble-date-time-confirm-button')),
+    );
+    await tester.pumpAndSettle();
+    expect(picker, findsNothing);
+
+    await tester.tap(find.byIcon(Icons.calendar_today_outlined));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey('bubble-date-time-cancel-button')),
+    );
+    await tester.pumpAndSettle();
+    expect(picker, findsNothing);
   });
 
   testWidgets('气泡 Todo 右键编辑会进入行内编辑并全选文字', (tester) async {
@@ -1198,13 +1220,15 @@ void main() {
     await mouse.removePointer();
   });
 
-  testWidgets('单击 Todo 文字编辑并点击空白处提交', (tester) async {
+  testWidgets('双击 Todo 文字编辑并点击空白处提交', (tester) async {
     await tester.pumpWidget(const ControlPanelApp());
     await tester.pump();
     await tester.enterText(find.byKey(const ValueKey('todo-input')), '原始内容');
     await tester.tap(find.byKey(const ValueKey('add-todo-button')));
     await tester.pump();
 
+    await tester.tap(find.byKey(const ValueKey('todo-title-1')));
+    await tester.pump(const Duration(milliseconds: 80));
     await tester.tap(find.byKey(const ValueKey('todo-title-1')));
     await tester.pumpAndSettle();
     final editInput = find.byKey(const ValueKey('edit-todo-input-1'));
@@ -1217,6 +1241,38 @@ void main() {
 
     expect(editInput, findsNothing);
     expect(find.byKey(const ValueKey('todo-title-1')), findsOneWidget);
+  });
+
+  testWidgets('子项双击进入编辑并可点击空白处退出', (tester) async {
+    await tester.pumpWidget(const ControlPanelApp());
+    await tester.pump();
+    await tester.enterText(find.byKey(const ValueKey('todo-input')), '父任务');
+    await tester.tap(find.byKey(const ValueKey('add-todo-button')));
+    await tester.pump();
+
+    await tester.tap(find.byKey(const ValueKey('add-subtask-1')));
+    await tester.pump();
+    await tester.enterText(
+      find.byKey(const ValueKey('new-subtask-input-1')),
+      '子项原文',
+    );
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+
+    final subtaskTitle = find.text('子项原文').first;
+    await tester.tap(subtaskTitle);
+    await tester.pump(const Duration(milliseconds: 80));
+    await tester.tap(subtaskTitle);
+    await tester.pumpAndSettle();
+    final editInput = find.byType(TextField).at(1);
+    await tester.enterText(editInput, '子项修改后');
+
+    final page = find.byKey(const ValueKey('todo-blank-add-area'));
+    await tester.tapAt(tester.getBottomRight(page) - const Offset(24, 24));
+    await tester.pumpAndSettle();
+
+    expect(find.text('子项修改后'), findsWidgets);
+    expect(find.byType(TextField), findsOneWidget);
   });
 
   testWidgets('Todo 右键菜单可以进入编辑并按回车提交', (tester) async {
@@ -1247,6 +1303,8 @@ void main() {
     await tester.pumpWidget(const ControlPanelApp());
     await tester.pump();
 
+    await tester.enterText(find.byKey(const ValueKey('todo-input')), '截止日期');
+    await tester.pump();
     await tester.tap(find.byKey(const ValueKey('todo-due-date-button')));
     await tester.pumpAndSettle();
 
@@ -1266,6 +1324,8 @@ void main() {
     await tester.pumpWidget(const ControlPanelApp());
     await tester.pump();
 
+    await tester.enterText(find.byKey(const ValueKey('todo-input')), '提醒');
+    await tester.pump();
     await tester.tap(find.byKey(const ValueKey('todo-reminder-button')));
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(PopupMenuItem<String>, '自定义日期和时间'));

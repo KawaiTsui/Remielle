@@ -3106,7 +3106,7 @@ class _TodoSpeechBubbleState extends State<_TodoSpeechBubble> {
               Container(
                 padding: const EdgeInsets.all(16),
                 decoration: BoxDecoration(
-                  color: const Color(0xb3ffffff),
+                  color: const Color(0xbfffffff),
                   border: Border.all(color: const Color(0xfffde8ed)),
                   borderRadius: BorderRadius.circular(16),
                   boxShadow: const [
@@ -3585,7 +3585,7 @@ Future<DateTime?> showBubbleDateTimePicker({
 }) => showDialog<DateTime>(
   context: context,
   barrierDismissible: true,
-  barrierColor: const Color(0x33000000),
+  barrierColor: Colors.transparent,
   builder: (_) => _BubbleDateTimePicker(
     initialDateTime: initialDateTime,
     firstDate: firstDate,
@@ -3693,86 +3693,90 @@ class _BubbleDateTimePickerState extends State<_BubbleDateTimePicker> {
     elevation: 0,
     child: Transform.translate(
       offset: const Offset(0, -_petBubbleTailHeight / 2),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(16),
-        child: BackdropFilter(
-          filter: ui.ImageFilter.blur(sigmaX: 12, sigmaY: 12),
-          child: Container(
-            key: const ValueKey('bubble-date-time-picker'),
-            width: 300,
-            constraints: const BoxConstraints(minHeight: 460),
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: const Color.fromRGBO(255, 255, 255, 0.7),
-              border: Border.all(color: const Color(0xfffde8ed)),
-              borderRadius: BorderRadius.circular(16),
-              boxShadow: const [
-                BoxShadow(
-                  color: Color(0x29ffb6c1),
-                  blurRadius: 16,
-                  offset: Offset(0, 4),
-                ),
-              ],
-            ),
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  _buildHeader(),
-                  const SizedBox(height: 12),
-                  _buildWeekdayHeader(),
-                  const SizedBox(height: 12),
-                  _buildCalendarGrid(),
-                  const SizedBox(height: 12),
-                  const Divider(height: 1, color: Color(0xfffde8ed)),
-                  const SizedBox(height: 12),
-                  _buildInputRow(
-                    '日期',
-                    _dateController,
-                    _onDateChanged,
-                    'YYYY-MM-DD',
-                  ),
-                  const SizedBox(height: 8),
-                  _buildInputRow(
-                    '时间',
-                    _timeController,
-                    _onTimeChanged,
-                    'HH:MM',
-                  ),
-                  const SizedBox(height: 12),
-                  SizedBox(
-                    width: double.infinity,
-                    height: 36,
-                    child: FilledButton(
-                      key: const ValueKey('bubble-date-time-confirm-button'),
-                      style: FilledButton.styleFrom(
-                        backgroundColor: const Color(0xffffb6c1),
-                        disabledBackgroundColor: const Color(0xffffdce2),
-                        shape: const RoundedRectangleBorder(
-                          borderRadius: BorderRadius.all(Radius.circular(6)),
-                        ),
-                      ),
-                      onPressed: _canConfirm
-                          ? () {
-                              final date = _inputDate!;
-                              final time = _inputTime!;
-                              Navigator.of(context).pop(
-                                DateTime(
-                                  date.year,
-                                  date.month,
-                                  date.day,
-                                  time.hour,
-                                  time.minute,
-                                ),
-                              );
-                            }
-                          : null,
-                      child: const Text('确定', style: TextStyle(fontSize: 12)),
-                    ),
-                  ),
-                ],
+      child: Container(
+        key: const ValueKey('bubble-date-time-picker'),
+        width: 300,
+        constraints: const BoxConstraints(minHeight: 460),
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          border: Border.all(color: const Color(0xfffde8ed)),
+          borderRadius: BorderRadius.circular(16),
+        ),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _buildHeader(),
+              const SizedBox(height: 12),
+              _buildWeekdayHeader(),
+              const SizedBox(height: 12),
+              _buildCalendarGrid(),
+              const SizedBox(height: 12),
+              const Divider(height: 1, color: Color(0xfffde8ed)),
+              const SizedBox(height: 12),
+              _buildInputRow(
+                '日期',
+                _dateController,
+                _onDateChanged,
+                'YYYY-MM-DD',
               ),
-            ),
+              const SizedBox(height: 8),
+              _buildInputRow('时间', _timeController, _onTimeChanged, 'HH:MM'),
+              const SizedBox(height: 12),
+              SizedBox(
+                width: double.infinity,
+                height: 36,
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton(
+                        key: const ValueKey('bubble-date-time-cancel-button'),
+                        style: OutlinedButton.styleFrom(
+                          backgroundColor: Colors.white,
+                          foregroundColor: const Color(0xffff8fa4),
+                          side: const BorderSide(color: Color(0xffff8fa4)),
+                          shape: const RoundedRectangleBorder(
+                            borderRadius: BorderRadius.all(Radius.circular(6)),
+                          ),
+                        ),
+                        onPressed: () => Navigator.of(context).pop(),
+                        child: const Text('取消', style: TextStyle(fontSize: 12)),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: FilledButton(
+                        key: const ValueKey('bubble-date-time-confirm-button'),
+                        style: FilledButton.styleFrom(
+                          backgroundColor: const Color(0xffffb6c1),
+                          disabledBackgroundColor: const Color(0xffffdce2),
+                          shape: const RoundedRectangleBorder(
+                            borderRadius: BorderRadius.all(Radius.circular(6)),
+                          ),
+                        ),
+                        onPressed: _canConfirm
+                            ? () {
+                                final date = _inputDate!;
+                                final time = _inputTime!;
+                                Navigator.of(context).pop(
+                                  DateTime(
+                                    date.year,
+                                    date.month,
+                                    date.day,
+                                    time.hour,
+                                    time.minute,
+                                  ),
+                                );
+                              }
+                            : null,
+                        child: const Text('确定', style: TextStyle(fontSize: 12)),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ),
         ),
       ),
@@ -3780,45 +3784,55 @@ class _BubbleDateTimePickerState extends State<_BubbleDateTimePicker> {
   );
 
   Widget _buildHeader() => SizedBox(
-    height: 22,
+    height: 32,
     child: Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
-        Tooltip(
-          message: '上个月',
-          child: IconButton(
-            onPressed: () => _changeMonth(-1),
-            padding: const EdgeInsets.all(4),
-            constraints: const BoxConstraints.tightFor(width: 20, height: 22),
-            icon: const Text(
-              '◀',
-              style: TextStyle(fontSize: 12, color: Color(0xffffb6c1)),
+        SizedBox(
+          width: 40,
+          child: Tooltip(
+            message: '上个月',
+            child: IconButton(
+              onPressed: () => _changeMonth(-1),
+              padding: EdgeInsets.zero,
+              style: IconButton.styleFrom(
+                hoverColor: Colors.transparent,
+                highlightColor: Colors.transparent,
+                shadowColor: Colors.transparent,
+                elevation: 0,
+              ),
+              icon: const Text(
+                '◀',
+                style: TextStyle(fontSize: 12, color: Color(0xffffb6c1)),
+              ),
             ),
           ),
         ),
-        Text(
-          '${_visibleMonth.year}年${_visibleMonth.month}月',
-          style: const TextStyle(fontSize: 12, color: Color(0xff4a4a4a)),
-        ),
-        Tooltip(
-          message: '下个月',
-          child: IconButton(
-            onPressed: () => _changeMonth(1),
-            padding: const EdgeInsets.all(4),
-            constraints: const BoxConstraints.tightFor(width: 20, height: 22),
-            icon: const Text(
-              '▶',
-              style: TextStyle(fontSize: 12, color: Color(0xffffb6c1)),
+        Expanded(
+          child: Center(
+            child: Text(
+              '${_visibleMonth.year}年${_visibleMonth.month}月',
+              style: const TextStyle(fontSize: 12, color: Color(0xff4a4a4a)),
             ),
           ),
         ),
-        Tooltip(
-          message: '关闭',
-          child: IconButton(
-            onPressed: () => Navigator.of(context).pop(),
-            padding: EdgeInsets.zero,
-            constraints: const BoxConstraints.tightFor(width: 22, height: 22),
-            icon: const Icon(Icons.close, size: 14, color: Color(0xff9ca3af)),
+        SizedBox(
+          width: 40,
+          child: Tooltip(
+            message: '下个月',
+            child: IconButton(
+              onPressed: () => _changeMonth(1),
+              padding: EdgeInsets.zero,
+              style: IconButton.styleFrom(
+                hoverColor: Colors.transparent,
+                highlightColor: Colors.transparent,
+                shadowColor: Colors.transparent,
+                elevation: 0,
+              ),
+              icon: const Text(
+                '▶',
+                style: TextStyle(fontSize: 12, color: Color(0xffffb6c1)),
+              ),
+            ),
           ),
         ),
       ],
@@ -3966,7 +3980,7 @@ class _BubbleDateTimePickerState extends State<_BubbleDateTimePicker> {
       '${hour.toString().padLeft(2, '0')}:${minute.toString().padLeft(2, '0')}';
 
   static DateTime? _parseDate(String value) {
-    final match = RegExp(r'^(\\d{4})-(\\d{2})-(\\d{2})$').firstMatch(value);
+    final match = RegExp(r'^(\d{4})-(\d{2})-(\d{2})$').firstMatch(value);
     if (match == null) return null;
     final date = DateTime(
       int.parse(match.group(1)!),
@@ -3977,7 +3991,7 @@ class _BubbleDateTimePickerState extends State<_BubbleDateTimePicker> {
   }
 
   static ({int hour, int minute})? _parseTime(String value) {
-    final match = RegExp(r'^(\\d{2}):(\\d{2})$').firstMatch(value);
+    final match = RegExp(r'^(\d{2}):(\d{2})$').firstMatch(value);
     if (match == null) return null;
     final hour = int.parse(match.group(1)!);
     final minute = int.parse(match.group(2)!);
@@ -4131,30 +4145,58 @@ List<InlineSpan> _bubbleTodoStatusSpans(TodoEntry todo) {
 Widget _bubbleTodoStatusTooltip(TodoEntry todo, Widget child) {
   final statusLines = _bubbleTodoStatusSpans(todo);
   if (statusLines.isEmpty) return child;
-  return Tooltip(
-    richMessage: TextSpan(
-      style: const TextStyle(
-        color: Color(0xff4a4a4a),
-        fontSize: 12,
-        height: 20 / 12,
-      ),
-      children: [
-        for (var index = 0; index < statusLines.length; index++) ...[
-          if (index > 0) const TextSpan(text: '\n'),
-          statusLines[index],
+  return _BubbleTodoStatusTooltip(statusLines: statusLines, child: child);
+}
+
+class _BubbleTodoStatusTooltip extends StatefulWidget {
+  const _BubbleTodoStatusTooltip({
+    required this.statusLines,
+    required this.child,
+  });
+
+  final List<InlineSpan> statusLines;
+  final Widget child;
+
+  @override
+  State<_BubbleTodoStatusTooltip> createState() =>
+      _BubbleTodoStatusTooltipState();
+}
+
+class _BubbleTodoStatusTooltipState extends State<_BubbleTodoStatusTooltip> {
+  Offset? _pointerPosition;
+
+  @override
+  Widget build(BuildContext context) => MouseRegion(
+    onHover: (event) => setState(() => _pointerPosition = event.position),
+    child: Tooltip(
+      richMessage: TextSpan(
+        style: const TextStyle(
+          color: Color(0xff4a4a4a),
+          fontSize: 12,
+          height: 20 / 12,
+        ),
+        children: [
+          for (var index = 0; index < widget.statusLines.length; index++) ...[
+            if (index > 0) const TextSpan(text: '\n'),
+            widget.statusLines[index],
+          ],
         ],
-      ],
+      ),
+      waitDuration: const Duration(milliseconds: 1500),
+      positionDelegate: _pointerPosition == null
+          ? null
+          : (position) => Offset(
+              _pointerPosition!.dx - position.tooltipSize.width / 2,
+              _pointerPosition!.dy - position.tooltipSize.height - 20,
+            ),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        border: Border.all(color: const Color(0xfffde8ed), width: 1),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+      child: widget.child,
     ),
-    preferBelow: false,
-    waitDuration: const Duration(milliseconds: 1500),
-    verticalOffset: 3,
-    decoration: BoxDecoration(
-      color: Colors.white,
-      border: Border.all(color: const Color(0xfffde8ed), width: 1),
-      borderRadius: BorderRadius.circular(6),
-    ),
-    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-    child: child,
   );
 }
 
@@ -4972,7 +5014,7 @@ class _BubbleTailPainter extends CustomPainter {
       ..lineTo(size.width, 0)
       ..lineTo(size.width / 2, size.height)
       ..close();
-    canvas.drawPath(path, Paint()..color = const Color(0xb3ffffff));
+    canvas.drawPath(path, Paint()..color = const Color(0xbfffffff));
   }
 
   @override
