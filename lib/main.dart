@@ -27,6 +27,7 @@ const _petBubbleWidth = 300.0;
 const _petBubbleMinHeight = 270.0;
 const _petBubbleTailHeight = 10.0;
 const _bubbleDatePickerMinHeight = 460.0;
+const _bubbleDatePickerDateOnlyMinHeight = 412.0;
 const _bubbleDatePickerWindowPadding = 20.0;
 const _bubbleWindowTitle = 'remielle-bubble';
 const _minPetScale = 0.5;
@@ -34,6 +35,8 @@ const _maxPetScale = 2.0;
 const _petScalePerDragPixel = 0.005;
 const _remielleVersion = '1.0.3';
 const _githubRepository = 'KawaiTsui/Remielle';
+const _bubbleCursorWidth = 1.0;
+const _bubbleSelectionColor = Color(0xffffb6c1);
 
 const _menuTextStyle = TextStyle(fontSize: 12, color: Color(0xff4a4a4a));
 const _menuShape = RoundedRectangleBorder(
@@ -1321,9 +1324,12 @@ class _PetHomeState extends State<PetHome> with WindowListener, TrayListener {
   }
 
   Future<void> _pickBubbleTodoDueDate() async {
+    final now = DateTime.now();
+    final tomorrow = DateTime(now.year, now.month, now.day + 1, 23, 59);
     final picked = await _showBubbleDateTimePicker(
       context: context,
-      initialDateTime: _bubbleTodoDueAt ?? DateTime.now(),
+      initialDateTime: _bubbleTodoDueAt ?? tomorrow,
+      showTime: false,
       firstDate: DateTime(2000),
       lastDate: DateTime(2100),
     );
@@ -1333,8 +1339,8 @@ class _PetHomeState extends State<PetHome> with WindowListener, TrayListener {
         picked.year,
         picked.month,
         picked.day,
-        picked.hour,
-        picked.minute,
+        23,
+        59,
         59,
       );
     });
@@ -1345,6 +1351,7 @@ class _PetHomeState extends State<PetHome> with WindowListener, TrayListener {
     required DateTime initialDateTime,
     required DateTime firstDate,
     required DateTime lastDate,
+    bool showTime = true,
   }) async {
     if (_isFlutterTest || widget.windowRole != PetWindowRole.bubble) {
       return showBubbleDateTimePicker(
@@ -1352,14 +1359,18 @@ class _PetHomeState extends State<PetHome> with WindowListener, TrayListener {
         initialDateTime: initialDateTime,
         firstDate: firstDate,
         lastDate: lastDate,
+        showTime: showTime,
       );
     }
 
     final originalSize = await windowManager.getSize();
     final originalBubbleHeight = _bubbleHeight;
     // The native window includes the tail, while the date picker margins do not.
+    final pickerMinHeight = showTime
+        ? _bubbleDatePickerMinHeight
+        : _bubbleDatePickerDateOnlyMinHeight;
     final requiredWindowHeight =
-        _bubbleDatePickerMinHeight +
+        pickerMinHeight +
         _bubbleDatePickerWindowPadding * 2 +
         _petBubbleTailHeight;
     final expandedWindowHeight = max(originalSize.height, requiredWindowHeight);
@@ -1384,6 +1395,7 @@ class _PetHomeState extends State<PetHome> with WindowListener, TrayListener {
         initialDateTime: initialDateTime,
         firstDate: firstDate,
         lastDate: lastDate,
+        showTime: showTime,
       );
     } finally {
       if (expanded) {
@@ -1855,11 +1867,14 @@ class _PetHomeState extends State<PetHome> with WindowListener, TrayListener {
           position.dx,
           position.dy,
         ),
-        items: const [
+        items: [
           PopupMenuItem(
             value: 'later',
             height: 25,
-            child: Text('今天晚些时候', style: _menuTextStyle),
+            child: Text(
+              '今天晚些时候（${_bubbleLaterReminderLabel(DateTime.now())}）',
+              style: _menuTextStyle,
+            ),
           ),
           PopupMenuItem(
             value: 'tomorrow',
@@ -1885,6 +1900,7 @@ class _PetHomeState extends State<PetHome> with WindowListener, TrayListener {
 
   Future<void> _setBubbleTodoDueDate(TodoEntry todo, String value) async {
     final now = DateTime.now();
+    final tomorrow = DateTime(now.year, now.month, now.day + 1, 23, 59);
     DateTime date = switch (value) {
       'tomorrow' => now.add(const Duration(days: 1)),
       'nextWeek' => now.add(const Duration(days: 7)),
@@ -1894,19 +1910,13 @@ class _PetHomeState extends State<PetHome> with WindowListener, TrayListener {
       if (!mounted) return;
       final picked = await _showBubbleDateTimePicker(
         context: context,
-        initialDateTime: todo.dueAt ?? now,
+        initialDateTime: todo.dueAt ?? tomorrow,
         firstDate: DateTime(2000),
         lastDate: DateTime(2100),
+        showTime: false,
       );
       if (picked == null || !mounted) return;
-      date = DateTime(
-        picked.year,
-        picked.month,
-        picked.day,
-        picked.hour,
-        picked.minute,
-        59,
-      );
+      date = DateTime(picked.year, picked.month, picked.day, 23, 59, 59);
     }
     final current = await _PanelDataStore.load();
     final todos = List<TodoEntry>.of(current.todos);
@@ -3028,6 +3038,9 @@ class _TodoSpeechBubbleState extends State<_TodoSpeechBubble> {
     required bool after,
   }) {
     return DragTarget<Object>(
+      key: ValueKey(
+        'bubble-top-level-drop-${target.id}-${after ? 'after' : 'before'}',
+      ),
       onWillAcceptWithDetails: (details) =>
           details.data is TodoSubtaskDragData ||
           (details.data is TodoEntry &&
@@ -3050,12 +3063,6 @@ class _TodoSpeechBubbleState extends State<_TodoSpeechBubble> {
             ? null
             : DecoratedBox(
                 decoration: const BoxDecoration(color: Color(0x44ffb6c1)),
-                child: const Center(
-                  child: Text(
-                    '放到这里成为顶层 Todo',
-                    style: TextStyle(fontSize: 11, color: Color(0xff9b5968)),
-                  ),
-                ),
               ),
       ),
     );
@@ -3066,7 +3073,7 @@ class _TodoSpeechBubbleState extends State<_TodoSpeechBubble> {
     return TextSelectionTheme(
       data: TextSelectionTheme.of(
         context,
-      ).copyWith(selectionColor: const Color(0xffffb6c1)),
+      ).copyWith(selectionColor: _bubbleSelectionColor),
       child: Listener(
         behavior: HitTestBehavior.opaque,
         onPointerDown: (_) => _editingAtPointerDown = _editingTodoId != null,
@@ -3106,7 +3113,7 @@ class _TodoSpeechBubbleState extends State<_TodoSpeechBubble> {
               Container(
                 padding: const EdgeInsets.all(16),
                 decoration: BoxDecoration(
-                  color: const Color(0xbfffffff),
+                  color: const Color(0xe6ffffff),
                   border: Border.all(color: const Color(0xfffde8ed)),
                   borderRadius: BorderRadius.circular(16),
                   boxShadow: const [
@@ -3219,7 +3226,6 @@ class _TodoSpeechBubbleState extends State<_TodoSpeechBubble> {
                                                 }) async {},
                                             onRecurrenceChanged: (_) {},
                                             onMenu: (_) {},
-                                            onReorder: widget.onReorder,
                                             onPromoteSubtask:
                                                 widget.onPromoteSubtask,
                                             onMoveSubtask: widget.onMoveSubtask,
@@ -3243,15 +3249,15 @@ class _TodoSpeechBubbleState extends State<_TodoSpeechBubble> {
                                   physics: const _BubbleScrollPhysics(),
                                   padding: EdgeInsets.zero,
                                   children: [
-                                    _buildBubbleTopLevelDropTarget(
-                                      todos.first,
-                                      after: false,
-                                    ),
                                     for (
                                       var index = 0;
                                       index < todos.length;
                                       index++
                                     ) ...[
+                                      _buildBubbleTopLevelDropTarget(
+                                        todos[index],
+                                        after: false,
+                                      ),
                                       _TodoBubbleRow(
                                         todo: todos[index],
                                         editing:
@@ -3322,7 +3328,6 @@ class _TodoSpeechBubbleState extends State<_TodoSpeechBubble> {
                                             ),
                                           ),
                                         ),
-                                        onReorder: widget.onReorder,
                                         onPromoteSubtask:
                                             (drag, target, after) =>
                                                 widget.onPromoteSubtask(
@@ -3367,7 +3372,7 @@ class _TodoSpeechBubbleState extends State<_TodoSpeechBubble> {
                                         focusNode: focusNode,
                                         onSubmitted: (_) => onAdd(),
                                         textInputAction: TextInputAction.done,
-                                        cursorWidth: 1,
+                                        cursorWidth: _bubbleCursorWidth,
                                         style: const TextStyle(
                                           fontSize: 12,
                                           color: Color(0xff4a4a4a),
@@ -3442,6 +3447,35 @@ class _TodoSpeechBubbleState extends State<_TodoSpeechBubble> {
   }
 }
 
+class _BubbleHoverSurface extends StatefulWidget {
+  const _BubbleHoverSurface({required this.child});
+
+  final Widget child;
+
+  @override
+  State<_BubbleHoverSurface> createState() => _BubbleHoverSurfaceState();
+}
+
+class _BubbleHoverSurfaceState extends State<_BubbleHoverSurface> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) => MouseRegion(
+    onEnter: (_) => setState(() => _hovered = true),
+    onExit: (_) => setState(() => _hovered = false),
+    child: AnimatedContainer(
+      duration: Duration.zero,
+      width: 22,
+      height: 22,
+      decoration: BoxDecoration(
+        color: _hovered ? const Color(0x33ffffff) : Colors.transparent,
+        borderRadius: BorderRadius.circular(4),
+      ),
+      child: widget.child,
+    ),
+  );
+}
+
 class _BubbleInputIconButton extends StatelessWidget {
   const _BubbleInputIconButton({
     required this.tooltip,
@@ -3478,14 +3512,17 @@ class _BubbleInputIconButton extends StatelessWidget {
       borderRadius: BorderRadius.circular(6),
     ),
     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-    child: SizedBox(
-      width: 22,
-      height: 22,
+    child: _BubbleHoverSurface(
       child: IconButton(
         onPressed: onPressed,
         padding: EdgeInsets.zero,
         constraints: const BoxConstraints.tightFor(width: 22, height: 22),
         splashRadius: 12,
+        style: const ButtonStyle(
+          overlayColor: WidgetStatePropertyAll(Colors.transparent),
+          backgroundColor: WidgetStatePropertyAll(Colors.transparent),
+          shadowColor: WidgetStatePropertyAll(Colors.transparent),
+        ),
         icon: Icon(icon, size: 15, color: const Color(0xffffb6c1)),
       ),
     ),
@@ -3517,9 +3554,7 @@ class _BubbleReminderButton extends StatelessWidget {
       borderRadius: BorderRadius.circular(6),
     ),
     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-    child: SizedBox(
-      width: 22,
-      height: 22,
+    child: _BubbleHoverSurface(
       child: Theme(
         data: Theme.of(context).copyWith(
           popupMenuTheme: const PopupMenuThemeData(
@@ -3535,6 +3570,11 @@ class _BubbleReminderButton extends StatelessWidget {
           padding: EdgeInsets.zero,
           splashRadius: 12,
           tooltip: '',
+          style: const ButtonStyle(
+            overlayColor: WidgetStatePropertyAll(Colors.transparent),
+            backgroundColor: WidgetStatePropertyAll(Colors.transparent),
+            shadowColor: WidgetStatePropertyAll(Colors.transparent),
+          ),
           icon: Icon(
             active
                 ? Icons.notifications_active_outlined
@@ -3550,10 +3590,12 @@ class _BubbleReminderButton extends StatelessWidget {
           ),
           constraints: const BoxConstraints(minWidth: 150),
           itemBuilder: (_) => [
-            const PopupMenuItem(
+            PopupMenuItem(
               value: 'later',
               height: 34,
-              child: Text('今天晚些时候'),
+              child: Text(
+                '今天晚些时候（${_bubbleLaterReminderLabel(DateTime.now())}）',
+              ),
             ),
             const PopupMenuItem(
               value: 'tomorrow',
@@ -3582,6 +3624,7 @@ Future<DateTime?> showBubbleDateTimePicker({
   required DateTime initialDateTime,
   required DateTime firstDate,
   required DateTime lastDate,
+  bool showTime = true,
 }) => showDialog<DateTime>(
   context: context,
   barrierDismissible: true,
@@ -3590,6 +3633,7 @@ Future<DateTime?> showBubbleDateTimePicker({
     initialDateTime: initialDateTime,
     firstDate: firstDate,
     lastDate: lastDate,
+    showTime: showTime,
   ),
 );
 
@@ -3598,11 +3642,13 @@ class _BubbleDateTimePicker extends StatefulWidget {
     required this.initialDateTime,
     required this.firstDate,
     required this.lastDate,
+    required this.showTime,
   });
 
   final DateTime initialDateTime;
   final DateTime firstDate;
   final DateTime lastDate;
+  final bool showTime;
 
   @override
   State<_BubbleDateTimePicker> createState() => _BubbleDateTimePickerState();
@@ -3621,8 +3667,8 @@ class _BubbleDateTimePickerState extends State<_BubbleDateTimePicker> {
     super.initState();
     _selectedDate = _dateOnly(widget.initialDateTime);
     _visibleMonth = DateTime(_selectedDate.year, _selectedDate.month);
-    _hour = widget.initialDateTime.hour;
-    _minute = widget.initialDateTime.minute;
+    _hour = widget.showTime ? widget.initialDateTime.hour : 23;
+    _minute = widget.showTime ? widget.initialDateTime.minute : 59;
     _dateController = TextEditingController(text: _formatDate(_selectedDate));
     _timeController = TextEditingController(text: _formatTime(_hour, _minute));
   }
@@ -3645,7 +3691,7 @@ class _BubbleDateTimePickerState extends State<_BubbleDateTimePicker> {
     return date != null &&
         !date.isBefore(_firstDate) &&
         !date.isAfter(_lastDate) &&
-        _inputTime != null;
+        (!widget.showTime || _inputTime != null);
   }
 
   void _selectDate(DateTime date) {
@@ -3687,96 +3733,126 @@ class _BubbleDateTimePickerState extends State<_BubbleDateTimePicker> {
   }
 
   @override
-  Widget build(BuildContext context) => Dialog(
-    insetPadding: EdgeInsets.zero,
-    backgroundColor: Colors.transparent,
-    elevation: 0,
-    child: Transform.translate(
-      offset: const Offset(0, -_petBubbleTailHeight / 2),
-      child: Container(
-        key: const ValueKey('bubble-date-time-picker'),
-        width: 300,
-        constraints: const BoxConstraints(minHeight: 460),
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          border: Border.all(color: const Color(0xfffde8ed)),
-          borderRadius: BorderRadius.circular(16),
-        ),
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              _buildHeader(),
-              const SizedBox(height: 12),
-              _buildWeekdayHeader(),
-              const SizedBox(height: 12),
-              _buildCalendarGrid(),
-              const SizedBox(height: 12),
-              const Divider(height: 1, color: Color(0xfffde8ed)),
-              const SizedBox(height: 12),
-              _buildInputRow(
-                '日期',
-                _dateController,
-                _onDateChanged,
-                'YYYY-MM-DD',
-              ),
-              const SizedBox(height: 8),
-              _buildInputRow('时间', _timeController, _onTimeChanged, 'HH:MM'),
-              const SizedBox(height: 12),
-              SizedBox(
-                width: double.infinity,
-                height: 36,
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton(
-                        key: const ValueKey('bubble-date-time-cancel-button'),
-                        style: OutlinedButton.styleFrom(
-                          backgroundColor: Colors.white,
-                          foregroundColor: const Color(0xffff8fa4),
-                          side: const BorderSide(color: Color(0xffff8fa4)),
-                          shape: const RoundedRectangleBorder(
-                            borderRadius: BorderRadius.all(Radius.circular(6)),
-                          ),
-                        ),
-                        onPressed: () => Navigator.of(context).pop(),
-                        child: const Text('取消', style: TextStyle(fontSize: 12)),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: FilledButton(
-                        key: const ValueKey('bubble-date-time-confirm-button'),
-                        style: FilledButton.styleFrom(
-                          backgroundColor: const Color(0xffffb6c1),
-                          disabledBackgroundColor: const Color(0xffffdce2),
-                          shape: const RoundedRectangleBorder(
-                            borderRadius: BorderRadius.all(Radius.circular(6)),
-                          ),
-                        ),
-                        onPressed: _canConfirm
-                            ? () {
-                                final date = _inputDate!;
-                                final time = _inputTime!;
-                                Navigator.of(context).pop(
-                                  DateTime(
-                                    date.year,
-                                    date.month,
-                                    date.day,
-                                    time.hour,
-                                    time.minute,
-                                  ),
-                                );
-                              }
-                            : null,
-                        child: const Text('确定', style: TextStyle(fontSize: 12)),
-                      ),
-                    ),
-                  ],
+  Widget build(BuildContext context) => TextSelectionTheme(
+    data: TextSelectionTheme.of(
+      context,
+    ).copyWith(selectionColor: _bubbleSelectionColor),
+    child: Dialog(
+      insetPadding: EdgeInsets.zero,
+      backgroundColor: Colors.transparent,
+      elevation: 0,
+      child: Transform.translate(
+        offset: const Offset(0, -_petBubbleTailHeight / 2),
+        child: Container(
+          key: const ValueKey('bubble-date-time-picker'),
+          width: 300,
+          constraints: BoxConstraints(
+            minHeight: widget.showTime
+                ? _bubbleDatePickerMinHeight
+                : _bubbleDatePickerDateOnlyMinHeight,
+          ),
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            border: Border.all(color: const Color(0xfffde8ed)),
+            borderRadius: BorderRadius.circular(16),
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _buildHeader(),
+                const SizedBox(height: 12),
+                _buildWeekdayHeader(),
+                const SizedBox(height: 12),
+                _buildCalendarGrid(),
+                const SizedBox(height: 12),
+                const Divider(height: 1, color: Color(0xfffde8ed)),
+                const SizedBox(height: 12),
+                _buildInputRow(
+                  '日期',
+                  _dateController,
+                  _onDateChanged,
+                  'YYYY-MM-DD',
                 ),
-              ),
-            ],
+                if (widget.showTime) ...[
+                  const SizedBox(height: 8),
+                  _buildInputRow(
+                    '时间',
+                    _timeController,
+                    _onTimeChanged,
+                    'HH:MM',
+                  ),
+                ],
+                const SizedBox(height: 12),
+                SizedBox(
+                  width: double.infinity,
+                  height: 36,
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton(
+                          key: const ValueKey('bubble-date-time-cancel-button'),
+                          style: OutlinedButton.styleFrom(
+                            backgroundColor: Colors.white,
+                            foregroundColor: const Color(0xffff8fa4),
+                            side: const BorderSide(color: Color(0xffff8fa4)),
+                            shape: const RoundedRectangleBorder(
+                              borderRadius: BorderRadius.all(
+                                Radius.circular(6),
+                              ),
+                            ),
+                          ),
+                          onPressed: () => Navigator.of(context).pop(),
+                          child: const Text(
+                            '取消',
+                            style: TextStyle(fontSize: 12),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: FilledButton(
+                          key: const ValueKey(
+                            'bubble-date-time-confirm-button',
+                          ),
+                          style: FilledButton.styleFrom(
+                            backgroundColor: const Color(0xffffb6c1),
+                            disabledBackgroundColor: const Color(0xffffdce2),
+                            shape: const RoundedRectangleBorder(
+                              borderRadius: BorderRadius.all(
+                                Radius.circular(6),
+                              ),
+                            ),
+                          ),
+                          onPressed: _canConfirm
+                              ? () {
+                                  final date = _inputDate!;
+                                  final time = widget.showTime
+                                      ? _inputTime!
+                                      : (hour: 23, minute: 59);
+                                  Navigator.of(context).pop(
+                                    DateTime(
+                                      date.year,
+                                      date.month,
+                                      date.day,
+                                      time.hour,
+                                      time.minute,
+                                    ),
+                                  );
+                                }
+                              : null,
+                          child: const Text(
+                            '确定',
+                            style: TextStyle(fontSize: 12),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -3933,6 +4009,7 @@ class _BubbleDateTimePickerState extends State<_BubbleDateTimePicker> {
           child: TextField(
             controller: controller,
             onChanged: onChanged,
+            cursorWidth: _bubbleCursorWidth,
             inputFormatters: [
               FilteringTextInputFormatter.allow(RegExp(r'[0-9:-]')),
             ],
@@ -4185,10 +4262,28 @@ class _BubbleTodoStatusTooltipState extends State<_BubbleTodoStatusTooltip> {
       waitDuration: const Duration(milliseconds: 1500),
       positionDelegate: _pointerPosition == null
           ? null
-          : (position) => Offset(
-              _pointerPosition!.dx - position.tooltipSize.width / 2,
-              _pointerPosition!.dy - position.tooltipSize.height - 20,
-            ),
+          : (position) {
+              final pointer = _pointerPosition!;
+              final tooltipSize = position.tooltipSize;
+              final overlaySize = position.overlaySize;
+              const gap = 20.0;
+              final centeredLeft = pointer.dx - tooltipSize.width / 2;
+              final left = centeredLeft < 0
+                  ? pointer.dx + gap
+                  : centeredLeft + tooltipSize.width > overlaySize.width
+                  ? pointer.dx - tooltipSize.width - gap
+                  : centeredLeft;
+              final above = pointer.dy - tooltipSize.height - gap;
+              final top = above < 0 ? pointer.dy + gap : above;
+              return Offset(
+                left
+                    .clamp(0.0, overlaySize.width - tooltipSize.width)
+                    .toDouble(),
+                top
+                    .clamp(0.0, overlaySize.height - tooltipSize.height)
+                    .toDouble(),
+              );
+            },
       decoration: BoxDecoration(
         color: Colors.white,
         border: Border.all(color: const Color(0xfffde8ed), width: 1),
@@ -4202,6 +4297,11 @@ class _BubbleTodoStatusTooltipState extends State<_BubbleTodoStatusTooltip> {
 
 String _bubbleTodoDateTime(DateTime value) =>
     '${_formatTodoDate(value)} ${_bubbleTodoTime(value)}';
+
+String _bubbleLaterReminderLabel(DateTime now) {
+  final value = now.add(const Duration(hours: 3));
+  return '${value.hour}:${value.minute.toString().padLeft(2, '0')}';
+}
 
 String _bubbleTodoTime(DateTime value) =>
     '${value.hour.toString().padLeft(2, '0')}:${value.minute.toString().padLeft(2, '0')}';
@@ -4227,7 +4327,6 @@ class _TodoBubbleRow extends StatelessWidget {
     required this.onMakeSubtaskAt,
     required this.onRecurrenceChanged,
     required this.onMenu,
-    required this.onReorder,
     required this.onPromoteSubtask,
     required this.onMoveSubtask,
   });
@@ -4252,7 +4351,6 @@ class _TodoBubbleRow extends StatelessWidget {
   onMakeSubtaskAt;
   final ValueChanged<TodoRecurrence> onRecurrenceChanged;
   final ValueChanged<Offset> onMenu;
-  final Future<void> Function(TodoEntry, TodoEntry, bool) onReorder;
   final Future<void> Function(TodoSubtaskDragData, TodoEntry, bool)
   onPromoteSubtask;
   final Future<void> Function(
@@ -4272,35 +4370,9 @@ class _TodoBubbleRow extends StatelessWidget {
         if (todo.subtasks.isNotEmpty) _buildSubtaskRows(),
         if (addingSubtask)
           _BubbleNewSubtaskEditor(onSubmitted: onSubmitSubtask),
-        _buildTopLevelAfterDropTarget(),
       ],
     );
   }
-
-  Widget _buildTopLevelAfterDropTarget() => DragTarget<Object>(
-    onWillAcceptWithDetails: (details) =>
-        details.data is TodoSubtaskDragData ||
-        (details.data is TodoEntry &&
-            (details.data as TodoEntry).id != todo.id),
-    onAcceptWithDetails: (details) => details.data is TodoSubtaskDragData
-        ? onPromoteSubtask(details.data as TodoSubtaskDragData, todo, true)
-        : onReorder(details.data as TodoEntry, todo, true),
-    builder: (context, candidates, rejected) => SizedBox(
-      height: candidates.isEmpty ? 12 : 28,
-      width: double.infinity,
-      child: candidates.isEmpty
-          ? null
-          : DecoratedBox(
-              decoration: const BoxDecoration(color: Color(0x44ffb6c1)),
-              child: const Center(
-                child: Text(
-                  '放到这里成为顶层 Todo',
-                  style: TextStyle(fontSize: 11, color: Color(0xff9b5968)),
-                ),
-              ),
-            ),
-    ),
-  );
 
   Widget _buildTodoDragTarget(BuildContext context, Key targetKey) {
     final target = DragTarget<Object>(
@@ -4317,24 +4389,21 @@ class _TodoBubbleRow extends StatelessWidget {
             )
           : onMakeSubtask(details.data as TodoEntry),
       builder: (context, candidates, rejected) => Stack(
+        clipBehavior: Clip.none,
         key: targetKey,
         children: [
           _buildRow(context, includeSubtasks: false, titleDraggable: !editing),
           if (candidates.isNotEmpty)
-            Positioned.fill(
+            const Positioned(
+              top: -4,
+              bottom: -4,
+              left: 0,
+              right: 0,
               child: DecoratedBox(
                 decoration: BoxDecoration(
-                  color: const Color(0x33ffb6c1),
-                  border: Border.all(color: const Color(0xffff8fa4), width: 2),
-                ),
-                child: const Center(
-                  child: Text(
-                    '放到这里成为子项',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      color: Color(0xff9b5968),
-                    ),
+                  color: Color(0x44ffb6c1),
+                  border: Border.fromBorderSide(
+                    BorderSide(color: Color(0xffff8fa4), width: 1),
                   ),
                 ),
               ),
@@ -4407,7 +4476,7 @@ class _TodoBubbleRow extends StatelessWidget {
                                 onSubmitted: (_) => onEditSubmitted(),
                                 keyboardType: TextInputType.text,
                                 textInputAction: TextInputAction.done,
-                                cursorWidth: 1,
+                                cursorWidth: _bubbleCursorWidth,
                                 minLines: 1,
                                 maxLines: 1,
                                 style: const TextStyle(
@@ -4844,7 +4913,7 @@ class _BubbleSubtaskRowState extends State<_BubbleSubtaskRow> {
                         controller: _controller,
                         focusNode: _focusNode,
                         autofocus: true,
-                        cursorWidth: 1,
+                        cursorWidth: _bubbleCursorWidth,
                         enableInteractiveSelection: true,
                         onSubmitted: (_) => unawaited(_finishEditing()),
                         onTapOutside: (_) => unawaited(_finishEditing()),
@@ -4928,8 +4997,9 @@ class _BubbleNewSubtaskEditorState extends State<_BubbleNewSubtaskEditor> {
 
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(top: 5),
+    padding: const EdgeInsets.only(top: 3, left: 12),
     child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Container(
           width: 14,
@@ -4946,7 +5016,7 @@ class _BubbleNewSubtaskEditorState extends State<_BubbleNewSubtaskEditor> {
             key: const ValueKey('bubble-new-subtask-input'),
             autofocus: true,
             controller: _controller,
-            cursorWidth: 1,
+            cursorWidth: _bubbleCursorWidth,
             onChanged: (value) => _value = value,
             onSubmitted: widget.onSubmitted,
             onTapOutside: (_) => widget.onSubmitted(_value),
@@ -5014,7 +5084,7 @@ class _BubbleTailPainter extends CustomPainter {
       ..lineTo(size.width, 0)
       ..lineTo(size.width / 2, size.height)
       ..close();
-    canvas.drawPath(path, Paint()..color = const Color(0xbfffffff));
+    canvas.drawPath(path, Paint()..color = const Color(0xe6ffffff));
   }
 
   @override

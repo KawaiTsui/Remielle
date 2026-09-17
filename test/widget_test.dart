@@ -183,7 +183,20 @@ void main() {
     expect(picker, findsOneWidget);
     expect(tester.getSize(picker).width, 300);
     expect(find.text('\u65e5\u671f'), findsOneWidget);
-    expect(find.text('\u65f6\u95f4'), findsOneWidget);
+    expect(find.text('\u65f6\u95f4'), findsNothing);
+    final tomorrow = DateTime.now().add(const Duration(days: 1));
+    final dateInput = find.descendant(
+      of: picker,
+      matching: find.byType(TextField),
+    );
+    expect(
+      tester.widget<TextField>(dateInput).controller!.text,
+      '${tomorrow.year.toString().padLeft(4, '0')}-${tomorrow.month.toString().padLeft(2, '0')}-${tomorrow.day.toString().padLeft(2, '0')}',
+    );
+    final selectionTheme = tester.widget<TextSelectionTheme>(
+      find.ancestor(of: dateInput, matching: find.byType(TextSelectionTheme)),
+    );
+    expect(selectionTheme.data.selectionColor, const Color(0xffffb6c1));
     expect(
       find.byKey(const ValueKey('bubble-date-time-confirm-button')),
       findsOneWidget,
@@ -795,7 +808,36 @@ void main() {
     expect(todoCategory(todos[1], today), TodoCategory.earlier);
     expect(todoCategory(todos[2], today), TodoCategory.completedToday);
     expect(todoCategory(todos[3], today), TodoCategory.completedHistory);
-    expect(visibleBubbleTodos(todos, today).map((todo) => todo.id), [2, 1, 3]);
+    expect(visibleBubbleTodos(todos, today).map((todo) => todo.id), [1, 2, 3]);
+  });
+
+  test('气泡 Todo 始终按用户排序显示', () {
+    final today = DateTime(2026, 9, 10, 12);
+    final todos = [
+      TodoEntry(
+        id: 1,
+        title: '今天完成',
+        createdAt: today,
+        completedAt: today,
+        sortOrder: DateTime(2026, 9, 10, 12, 2),
+      ),
+      TodoEntry(
+        id: 2,
+        title: '昨天逾期',
+        createdAt: today,
+        dueAt: DateTime(2026, 9, 9, 23, 59),
+        sortOrder: DateTime(2026, 9, 10, 12),
+      ),
+      TodoEntry(
+        id: 3,
+        title: '今日待办',
+        createdAt: today,
+        dueAt: DateTime(2026, 9, 10, 23, 59),
+        sortOrder: DateTime(2026, 9, 10, 12, 1),
+      ),
+    ];
+
+    expect(visibleBubbleTodos(todos, today).map((todo) => todo.id), [2, 3, 1]);
   });
 
   test('任务筛选按页面职责区分逾期窗口且不修改截止日期', () {

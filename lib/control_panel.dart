@@ -44,7 +44,7 @@ ThemeData _controlPanelTheme() {
     checkboxTheme: CheckboxThemeData(
       materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
       visualDensity: VisualDensity.compact,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
+      shape: const CircleBorder(),
       overlayColor: const WidgetStatePropertyAll(Colors.transparent),
       side: WidgetStateBorderSide.resolveWith((states) {
         if (states.contains(WidgetState.hovered)) {
@@ -1238,23 +1238,22 @@ class _ControlPanelPageState extends State<ControlPanelPage>
               today,
             ).where((todo) => todo.completedAt != null).toList()
             ..sort((a, b) => todoSortAt(a).compareTo(todoSortAt(b)));
-      children.add(_buildTodoSectionHeader('未完成'));
       children.addAll(open.map((todo) => _buildTodoRow(todo, compact: true)));
-      if (open.isEmpty) children.add(const _TodoEmptyState('今天还没有待办事项'));
-      children.add(const SizedBox(height: 20));
-      children.add(_buildTodoSectionHeader('今天已完成  ${done.length}'));
-      children.addAll(
-        done.map((todo) => _buildTodoRow(todo, completed: true, compact: true)),
-      );
-      if (done.isEmpty) children.add(const _TodoEmptyState('今天还没有完成的任务'));
+      if (done.isNotEmpty) {
+        children.add(const SizedBox(height: 12));
+        children.add(_buildTodoSectionHeader('今天已完成  ${done.length}'));
+        children.addAll(
+          done.map(
+            (todo) => _buildTodoRow(todo, completed: true, compact: true),
+          ),
+        );
+      }
     } else if (_section == _PanelSection.earlier) {
       final overdue = earlierTodos(_todos, today)
         ..sort((a, b) => b.dueAt!.compareTo(a.dueAt!));
-      children.add(_buildTodoSectionHeader('逾期'));
       children.addAll(
         overdue.map((todo) => _buildTodoRow(todo, compact: true)),
       );
-      if (overdue.isEmpty) children.add(const _TodoEmptyState('没有逾期未完成任务'));
     } else if (_section == _PanelSection.planned) {
       final planned = plannedTodos(_todos, today)
         ..sort((a, b) => a.dueAt!.compareTo(b.dueAt!));
@@ -1439,18 +1438,13 @@ class _ControlPanelPageState extends State<ControlPanelPage>
         onAcceptWithDetails: (details) =>
             _acceptTodoDrop(details.data, todo, after: false),
         builder: (context, candidates, rejected) => SizedBox(
-          height: candidates.isEmpty ? (compact ? 8 : 12) : 28,
+          height: candidates.isEmpty ? (compact ? 3 : 8) : 28,
           width: double.infinity,
           child: candidates.isEmpty
               ? null
               : const DecoratedBox(
                   decoration: BoxDecoration(color: Color(0x220067c0)),
-                  child: Center(
-                    child: Text(
-                      '放到这里成为顶层 Todo',
-                      style: TextStyle(fontSize: 11, color: Color(0xff0067c0)),
-                    ),
-                  ),
+                  child: SizedBox.expand(),
                 ),
         ),
       ),
@@ -1506,18 +1500,13 @@ class _ControlPanelPageState extends State<ControlPanelPage>
         onAcceptWithDetails: (details) =>
             _acceptTodoDrop(details.data, todo, after: true),
         builder: (context, candidates, rejected) => SizedBox(
-          height: candidates.isEmpty ? (compact ? 6 : 12) : 28,
+          height: candidates.isEmpty ? (compact ? 3 : 8) : 28,
           width: double.infinity,
           child: candidates.isEmpty
               ? null
               : const DecoratedBox(
                   decoration: BoxDecoration(color: Color(0x220067c0)),
-                  child: Center(
-                    child: Text(
-                      '放到这里成为顶层 Todo',
-                      style: TextStyle(fontSize: 11, color: Color(0xff0067c0)),
-                    ),
-                  ),
+                  child: SizedBox.expand(),
                 ),
         ),
       ),
@@ -1543,12 +1532,23 @@ class _ControlPanelPageState extends State<ControlPanelPage>
       child: AnimatedContainer(
         key: ValueKey('todo-row-background-${todo.id}'),
         duration: const Duration(milliseconds: 100),
-        color: _hoveredTodoId == todo.id
-            ? const Color(0xfff3f4f6)
-            : Colors.white,
+        decoration: BoxDecoration(
+          color: _hoveredTodoId == todo.id
+              ? const Color(0xfff3f4f6)
+              : Colors.white,
+          boxShadow: _hoveredTodoId == todo.id
+              ? const [
+                  BoxShadow(
+                    color: Color(0x0c000000),
+                    blurRadius: 3,
+                    offset: Offset(0, 1),
+                  ),
+                ]
+              : const [],
+        ),
         constraints: const BoxConstraints(minHeight: 44),
         child: Row(
-          crossAxisAlignment: CrossAxisAlignment.center,
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             if (todo.subtasks.isNotEmpty)
               SizedBox.square(
@@ -1563,6 +1563,8 @@ class _ControlPanelPageState extends State<ControlPanelPage>
                     shape: const RoundedRectangleBorder(
                       borderRadius: BorderRadius.all(Radius.circular(1)),
                     ),
+                    elevation: 1,
+                    shadowColor: const Color(0x12000000),
                   ),
                   onPressed: () => setState(() {
                     if (!_expandedSubtaskTodoIds.add(todo.id)) {
@@ -1579,11 +1581,14 @@ class _ControlPanelPageState extends State<ControlPanelPage>
               )
             else
               const SizedBox(width: 26),
-            Checkbox(
-              key: ValueKey('todo-checkbox-${todo.id}'),
-              value: completed,
-              onChanged: (_) =>
-                  completed ? _restoreTodo(todo) : _completeTodo(todo),
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Checkbox(
+                key: ValueKey('todo-checkbox-${todo.id}'),
+                value: completed,
+                onChanged: (_) =>
+                    completed ? _restoreTodo(todo) : _completeTodo(todo),
+              ),
             ),
             const SizedBox(width: 4),
             Expanded(
@@ -1682,6 +1687,8 @@ class _ControlPanelPageState extends State<ControlPanelPage>
                     shape: const RoundedRectangleBorder(
                       borderRadius: BorderRadius.all(Radius.circular(1)),
                     ),
+                    elevation: 1,
+                    shadowColor: const Color(0x12000000),
                   ),
                   onPressed: () => _addSubtask(todo),
                   icon: const Icon(Icons.add, size: 17),
@@ -1819,7 +1826,7 @@ class _ControlPanelPageState extends State<ControlPanelPage>
 
   Widget _buildControlPanelSubtasks(TodoEntry todo, bool parentCompleted) =>
       Padding(
-        padding: const EdgeInsets.only(top: 5, left: 2),
+        padding: const EdgeInsets.only(top: 5, left: 12),
         child: Column(
           children: todo.subtasks
               .map(
@@ -1847,12 +1854,16 @@ class _ControlPanelPageState extends State<ControlPanelPage>
                         ),
                         onDoubleTap: () => _startEditingSubtask(todo, subtask),
                         child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Checkbox(
-                              value: subtask.isCompleted,
-                              onChanged: parentCompleted
-                                  ? null
-                                  : (_) => _toggleSubtask(todo, subtask),
+                            Padding(
+                              padding: const EdgeInsets.only(top: 4),
+                              child: Checkbox(
+                                value: subtask.isCompleted,
+                                onChanged: parentCompleted
+                                    ? null
+                                    : (_) => _toggleSubtask(todo, subtask),
+                              ),
                             ),
                             Expanded(
                               child:
@@ -1963,8 +1974,9 @@ class _ControlPanelPageState extends State<ControlPanelPage>
   }
 
   Widget _buildControlPanelSubtaskEditor(TodoEntry todo) => Padding(
-    padding: const EdgeInsets.only(top: 5, left: 2),
+    padding: const EdgeInsets.only(top: 5, left: 12),
     child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const SizedBox(width: 40),
         Expanded(
@@ -2197,7 +2209,7 @@ class _NavigationPane extends StatelessWidget {
             const SizedBox(height: 24),
             _NavigationItem(
               key: const ValueKey('todo-tab'),
-              icon: Icons.check_box_outlined,
+              icon: Icons.task_alt_outlined,
               label: '今天',
               count: counts[_PanelSection.today] ?? 0,
               selected: selected == _PanelSection.today,
@@ -2224,7 +2236,7 @@ class _NavigationPane extends StatelessWidget {
             const SizedBox(height: 4),
             _NavigationItem(
               key: const ValueKey('completed-tab'),
-              icon: Icons.task_alt_outlined,
+              icon: Icons.archive_outlined,
               label: '已完成',
               count: counts[_PanelSection.completed] ?? 0,
               selected: selected == _PanelSection.completed,
@@ -3185,23 +3197,6 @@ List<TodoEntry> visibleBubbleTodos(Iterable<TodoEntry> todos, DateTime today) {
 }
 
 int compareBubbleTodos(TodoEntry a, TodoEntry b, DateTime today) {
-  final ac = todoCategory(a, today);
-  final bc = todoCategory(b, today);
-  if (ac != bc) {
-    if (ac == TodoCategory.completedToday) return 1;
-    if (bc == TodoCategory.completedToday) return -1;
-    if (ac == TodoCategory.earlier) return -1;
-    if (bc == TodoCategory.earlier) return 1;
-  }
-  if (ac == TodoCategory.earlier && bc == TodoCategory.earlier) {
-    return a.dueAt!.compareTo(b.dueAt!);
-  }
-  if (ac == TodoCategory.completedToday && bc == TodoCategory.completedToday) {
-    return a.completedAt!.compareTo(b.completedAt!);
-  }
-  if (a.dueAt != null && b.dueAt != null) {
-    return a.dueAt!.compareTo(b.dueAt!);
-  }
   return todoSortAt(a).compareTo(todoSortAt(b));
 }
 
