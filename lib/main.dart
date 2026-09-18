@@ -14,6 +14,8 @@ import 'package:window_manager/window_manager.dart';
 
 part 'control_panel.dart';
 
+const double _panelCursorWidth = 1;
+
 class TodoSubtaskDragData {
   const TodoSubtaskDragData({required this.parentId, required this.subtaskId});
   final int parentId;
@@ -1900,7 +1902,6 @@ class _PetHomeState extends State<PetHome> with WindowListener, TrayListener {
 
   Future<void> _setBubbleTodoDueDate(TodoEntry todo, String value) async {
     final now = DateTime.now();
-    final tomorrow = DateTime(now.year, now.month, now.day + 1, 23, 59);
     DateTime date = switch (value) {
       'tomorrow' => now.add(const Duration(days: 1)),
       'nextWeek' => now.add(const Duration(days: 7)),
@@ -1910,7 +1911,7 @@ class _PetHomeState extends State<PetHome> with WindowListener, TrayListener {
       if (!mounted) return;
       final picked = await _showBubbleDateTimePicker(
         context: context,
-        initialDateTime: todo.dueAt ?? tomorrow,
+        initialDateTime: todo.dueAt ?? now.add(const Duration(days: 1)),
         firstDate: DateTime(2000),
         lastDate: DateTime(2100),
         showTime: false,
@@ -3386,18 +3387,27 @@ class _TodoSpeechBubbleState extends State<_TodoSpeechBubble> {
                                     ),
                                     if (controller.text.isNotEmpty) ...[
                                       _RecurrenceInputButton(
+                                        key: const ValueKey(
+                                          'bubble-recurrence-button',
+                                        ),
                                         visible: true,
                                         value: recurrence,
                                         onChanged: onRecurrenceChanged,
                                         bubbleStyle: true,
                                       ),
                                       _BubbleInputIconButton(
+                                        key: const ValueKey(
+                                          'bubble-due-date-button',
+                                        ),
                                         tooltip: '截止日期',
                                         icon: Icons.calendar_today_outlined,
                                         active: true,
                                         onPressed: onDueDatePressed,
                                       ),
                                       _BubbleReminderButton(
+                                        key: const ValueKey(
+                                          'bubble-reminder-button',
+                                        ),
                                         active: draftReminderActive,
                                         onSelected: onReminderSelected,
                                       ),
@@ -3447,33 +3457,14 @@ class _TodoSpeechBubbleState extends State<_TodoSpeechBubble> {
   }
 }
 
-class _BubbleHoverSurface extends StatefulWidget {
+class _BubbleHoverSurface extends StatelessWidget {
   const _BubbleHoverSurface({required this.child});
 
   final Widget child;
 
   @override
-  State<_BubbleHoverSurface> createState() => _BubbleHoverSurfaceState();
-}
-
-class _BubbleHoverSurfaceState extends State<_BubbleHoverSurface> {
-  bool _hovered = false;
-
-  @override
-  Widget build(BuildContext context) => MouseRegion(
-    onEnter: (_) => setState(() => _hovered = true),
-    onExit: (_) => setState(() => _hovered = false),
-    child: AnimatedContainer(
-      duration: Duration.zero,
-      width: 22,
-      height: 22,
-      decoration: BoxDecoration(
-        color: _hovered ? const Color(0x33ffffff) : Colors.transparent,
-        borderRadius: BorderRadius.circular(4),
-      ),
-      child: widget.child,
-    ),
-  );
+  Widget build(BuildContext context) =>
+      SizedBox.square(dimension: 22, child: child);
 }
 
 class _BubbleInputIconButton extends StatelessWidget {
@@ -3482,6 +3473,7 @@ class _BubbleInputIconButton extends StatelessWidget {
     required this.icon,
     required this.onPressed,
     this.active = false,
+    super.key,
   });
 
   final String tooltip;
@@ -3530,7 +3522,11 @@ class _BubbleInputIconButton extends StatelessWidget {
 }
 
 class _BubbleReminderButton extends StatelessWidget {
-  const _BubbleReminderButton({required this.active, required this.onSelected});
+  const _BubbleReminderButton({
+    required this.active,
+    required this.onSelected,
+    super.key,
+  });
 
   final bool active;
   final ValueChanged<String> onSelected;

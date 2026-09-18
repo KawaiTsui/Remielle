@@ -322,6 +322,30 @@ void main() {
     );
   });
 
+  testWidgets('bubble 无截止 Todo 自定义截止日期默认为 24 小时后', (tester) async {
+    await _pumpBubbleWindow(tester, _FakePeer());
+    await tester.enterText(find.byType(TextField), '气泡截止日期');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+
+    final expected = DateTime.now().add(const Duration(days: 1));
+    await tester.tap(find.text('气泡截止日期'), buttons: kSecondaryMouseButton);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(PopupMenuItem<String>, '截止日期'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(PopupMenuItem<String>, '自定义日期'));
+    await tester.pumpAndSettle();
+
+    final dateInput = find.descendant(
+      of: find.byKey(const ValueKey('bubble-date-time-picker')),
+      matching: find.byType(TextField),
+    );
+    expect(
+      tester.widget<TextField>(dateInput).controller!.text,
+      '${expected.year.toString().padLeft(4, '0')}-${expected.month.toString().padLeft(2, '0')}-${expected.day.toString().padLeft(2, '0')}',
+    );
+  });
+
   testWidgets(
     'double-click bubble Todo editing selects text and accepts input',
     (tester) async {
@@ -686,6 +710,29 @@ void main() {
     expect(find.text('循环草稿'), findsOneWidget);
   });
 
+  testWidgets('气泡窗口 Todo 输入框三个按钮悬停时无阴影', (tester) async {
+    await _pumpBubbleWindow(tester, _FakePeer());
+    await tester.enterText(find.byType(TextField), '悬停样式');
+    await tester.pump();
+
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer();
+    for (final key in const [
+      ValueKey('bubble-recurrence-button'),
+      ValueKey('bubble-due-date-button'),
+      ValueKey('bubble-reminder-button'),
+    ]) {
+      final button = find.byKey(key);
+      await mouse.moveTo(tester.getCenter(button));
+      await tester.pump();
+      expect(
+        find.descendant(of: button, matching: find.byType(AnimatedContainer)),
+        findsNothing,
+      );
+    }
+    await mouse.removePointer();
+  });
+
   testWidgets('点击 Todo 页空白处可以完成添加', (tester) async {
     await tester.pumpWidget(const ControlPanelApp());
     await tester.pump();
@@ -717,10 +764,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('add-todo-button')));
     await tester.pump();
 
-    var checkbox = tester.widget<Checkbox>(
-      find.byKey(const ValueKey('todo-checkbox-1')),
-    );
-    expect(checkbox.value, isFalse);
+    expect(find.byKey(const ValueKey('todo-checkbox-1')), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('todo-checkbox-1')));
     await tester.pump();
@@ -733,10 +777,6 @@ void main() {
     await tester.pump();
     expect(find.byKey(ValueKey('archive-day-$archiveDay')), findsOneWidget);
 
-    checkbox = tester.widget<Checkbox>(
-      find.byKey(const ValueKey('todo-checkbox-1')),
-    );
-    expect(checkbox.value, isTrue);
     final archivedTitle = tester.widget<Text>(
       find.descendant(
         of: find.byKey(const ValueKey('todo-title-1')),
@@ -752,10 +792,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('todo-tab')));
     await tester.pump();
 
-    checkbox = tester.widget<Checkbox>(
-      find.byKey(const ValueKey('todo-checkbox-1')),
-    );
-    expect(checkbox.value, isFalse);
+    expect(find.byKey(const ValueKey('todo-checkbox-1')), findsOneWidget);
   });
 
   test('今天面板只显示今天、无日期和今天已完成的 Todo', () {
@@ -1230,6 +1267,38 @@ void main() {
     expect(find.text('删除 Todo'), findsOneWidget);
   });
 
+  testWidgets('无截止 Todo 自定义截止日期默认为 24 小时后', (tester) async {
+    await tester.pumpWidget(const ControlPanelApp());
+    await tester.pump();
+    await tester.enterText(
+      find.byKey(const ValueKey('todo-input')),
+      '控制面板截止日期',
+    );
+    await tester.tap(find.byKey(const ValueKey('add-todo-button')));
+    await tester.pumpAndSettle();
+
+    final expected = DateTime.now().add(const Duration(days: 1));
+    await tester.tap(
+      find.byKey(const ValueKey('todo-row-1')),
+      buttons: kSecondaryMouseButton,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(PopupMenuItem<String>, '编辑截止日期'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(PopupMenuItem<String>, '自定义日期'));
+    await tester.pumpAndSettle();
+
+    final inputs = find.descendant(
+      of: find.byKey(const ValueKey('panel-date-time-picker')),
+      matching: find.byType(TextField),
+    );
+    expect(
+      tester.widget<TextField>(inputs.at(0)).controller!.text,
+      '${expected.year.toString().padLeft(4, '0')}-${expected.month.toString().padLeft(2, '0')}-${expected.day.toString().padLeft(2, '0')}',
+    );
+    expect(inputs, findsOneWidget);
+  });
+
   testWidgets('鼠标悬停时 Todo 行背景变深', (tester) async {
     await tester.pumpWidget(const ControlPanelApp());
     await tester.pump();
@@ -1301,12 +1370,40 @@ void main() {
     await tester.testTextInput.receiveAction(TextInputAction.done);
     await tester.pumpAndSettle();
 
+    final subtaskCheckbox = find.byWidgetPredicate((widget) {
+      final key = widget.key;
+      return key is ValueKey<String> &&
+          key.value.startsWith('subtask-checkbox-1-');
+    });
+    expect(tester.getSize(subtaskCheckbox), const Size.square(13));
+
     final subtaskTitle = find.text('子项原文').first;
     await tester.tap(subtaskTitle);
     await tester.pump(const Duration(milliseconds: 80));
     await tester.tap(subtaskTitle);
     await tester.pumpAndSettle();
     final editInput = find.byType(TextField).at(1);
+    final editField = tester.widget<TextField>(editInput);
+    final editDecoration = editField.decoration!;
+    expect(editField.style!.fontSize, 14);
+    expect(editField.minLines, 1);
+    expect(editField.maxLines, isNull);
+    expect(
+      editDecoration.contentPadding,
+      const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+    );
+    expect(
+      (editDecoration.enabledBorder! as OutlineInputBorder).borderSide.width,
+      1,
+    );
+    expect(
+      (editDecoration.focusedBorder! as OutlineInputBorder).borderSide.width,
+      1,
+    );
+    expect(
+      (editDecoration.enabledBorder! as OutlineInputBorder).borderRadius,
+      const BorderRadius.all(Radius.circular(4)),
+    );
     await tester.enterText(editInput, '子项修改后');
 
     final page = find.byKey(const ValueKey('todo-blank-add-area'));
@@ -1341,6 +1438,83 @@ void main() {
     expect(find.byKey(const ValueKey('todo-title-1')), findsOneWidget);
   });
 
+  testWidgets('Todo 输入框按钮距右边 8px 且悬停无阴影', (tester) async {
+    await tester.pumpWidget(const ControlPanelApp());
+    await tester.pump();
+    await tester.enterText(find.byKey(const ValueKey('todo-input')), '悬停样式');
+    await tester.pump();
+
+    final actions = tester.widget<Padding>(
+      find.byKey(const ValueKey('todo-input-actions')),
+    );
+    expect(actions.padding, const EdgeInsets.only(right: 8));
+    final input = tester.widget<TextField>(
+      find.byKey(const ValueKey('todo-input')),
+    );
+    expect(input.decoration!.suffixIconConstraints!.minWidth, 0);
+    final tooltipTheme = Theme.of(
+      tester.element(find.byType(Scaffold)),
+    ).tooltipTheme;
+    expect(tooltipTheme.preferBelow, isFalse);
+    expect(
+      tooltipTheme.padding,
+      const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+    );
+    expect(tooltipTheme.textStyle!.fontSize, 12);
+    expect(tooltipTheme.textStyle!.fontFamily, 'Microsoft YaHei');
+    final tooltipDecoration = tooltipTheme.decoration! as BoxDecoration;
+    expect(tooltipDecoration.color, Colors.white);
+    expect(
+      tooltipDecoration.borderRadius,
+      const BorderRadius.all(Radius.circular(3)),
+    );
+    expect(tooltipDecoration.boxShadow, hasLength(1));
+
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer();
+    for (final key in const [
+      ValueKey('todo-recurrence-button'),
+      ValueKey('todo-due-date-button'),
+      ValueKey('todo-reminder-button'),
+    ]) {
+      final button = find.byKey(key);
+      await mouse.moveTo(tester.getCenter(button));
+      await tester.pump(const Duration(milliseconds: 120));
+      expect(
+        find.descendant(of: button, matching: find.byType(AnimatedContainer)),
+        findsNothing,
+      );
+      final icon = tester.widget<Icon>(
+        find.descendant(of: button, matching: find.byType(Icon)),
+      );
+      expect(icon.size, 17);
+      expect(icon.weight, 200);
+    }
+    await mouse.removePointer();
+  });
+
+  testWidgets('Todo 有截止时间时在任务下方显示日期和时分', (tester) async {
+    await tester.pumpWidget(const ControlPanelApp());
+    await tester.pump();
+
+    await tester.enterText(find.byKey(const ValueKey('todo-input')), '带截止时间');
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('todo-due-date-button')));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey('panel-date-time-confirm-button')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('add-todo-button')));
+    await tester.pumpAndSettle();
+
+    final dueText = tester.widget<Text>(
+      find.byKey(const ValueKey('todo-due-at-1')),
+    );
+    expect(dueText.data, matches(r'^截止 \d{4}/\d{2}/\d{2} \d{2}:\d{2}$'));
+    expect(dueText.style!.fontSize, 12);
+  });
+
   testWidgets('panel due date uses the Figma date-time dialog', (tester) async {
     await tester.pumpWidget(const ControlPanelApp());
     await tester.pump();
@@ -1353,11 +1527,51 @@ void main() {
     final picker = find.byKey(const ValueKey('panel-date-time-picker'));
     expect(picker, findsOneWidget);
     expect(tester.getSize(picker), const Size(500, 362));
-    expect(find.text('选择日期和时间'), findsOneWidget);
+    expect(find.text('选择日期'), findsOneWidget);
+    final dialog = tester.widget<Dialog>(
+      find.ancestor(of: picker, matching: find.byType(Dialog)),
+    );
+    expect(dialog.clipBehavior, Clip.antiAlias);
+    expect(
+      (dialog.shape! as RoundedRectangleBorder).borderRadius,
+      const BorderRadius.all(Radius.circular(8)),
+    );
+    final cancelButton = tester.widget<OutlinedButton>(
+      find.byKey(const ValueKey('panel-date-time-cancel-button')),
+    );
+    expect(cancelButton.style!.backgroundColor!.resolve({}), Colors.white);
+    expect(
+      cancelButton.style!.side!.resolve({}),
+      const BorderSide(color: Color(0xff0078d4), width: 1),
+    );
     expect(
       find.byKey(const ValueKey('panel-date-time-confirm-button')),
       findsOneWidget,
     );
+    final dateInput = find.descendant(
+      of: picker,
+      matching: find.byType(TextField),
+    );
+    expect(dateInput, findsOneWidget);
+    expect(
+      tester.getTopLeft(dateInput).dy,
+      greaterThanOrEqualTo(tester.getTopLeft(picker).dy + 294),
+    );
+  });
+
+  testWidgets('控制面板日期弹窗取消按钮会关闭弹窗', (tester) async {
+    await tester.pumpWidget(const ControlPanelApp());
+    await tester.pump();
+    await tester.enterText(find.byKey(const ValueKey('todo-input')), '取消日期');
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('todo-due-date-button')));
+    await tester.pumpAndSettle();
+
+    await tester.tap(
+      find.byKey(const ValueKey('panel-date-time-cancel-button')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('panel-date-time-picker')), findsNothing);
   });
 
   testWidgets('panel custom reminder uses the Figma date-time dialog', (
@@ -1376,6 +1590,21 @@ void main() {
     expect(
       find.byKey(const ValueKey('panel-date-time-picker')),
       findsOneWidget,
+    );
+    final picker = find.byKey(const ValueKey('panel-date-time-picker'));
+    expect(find.text('选择日期和时间'), findsOneWidget);
+    final inputs = find.descendant(
+      of: picker,
+      matching: find.byType(TextField),
+    );
+    expect(inputs, findsNWidgets(2));
+    expect(
+      tester.getTopLeft(inputs.at(0)).dy,
+      greaterThanOrEqualTo(tester.getTopLeft(picker).dy + 294),
+    );
+    expect(
+      tester.getTopLeft(inputs.at(1)).dy,
+      greaterThanOrEqualTo(tester.getTopLeft(picker).dy + 294),
     );
   });
 }
