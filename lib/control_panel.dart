@@ -269,10 +269,11 @@ class _ControlPanelPageState extends State<ControlPanelPage>
     _endInputSession();
     FocusManager.instance.primaryFocus?.unfocus();
     if (value.isEmpty) return;
+    final now = DateTime.now();
     final created = TodoEntry(
       id: _nextTodoId++,
       title: value,
-      createdAt: DateTime.now(),
+      createdAt: now,
       dueAt: _newTodoDueAt,
       dueAtSource: TodoDueAtSource.user,
       recurrence: _newTodoRecurrence,
@@ -283,16 +284,22 @@ class _ControlPanelPageState extends State<ControlPanelPage>
           ? null
           : _nextTodoId.toString(),
     );
+    final remainsVisible = switch (_section) {
+      _PanelSection.today => todayPanelTodos([created], now).isNotEmpty,
+      _PanelSection.earlier => earlierTodos([created], now).isNotEmpty,
+      _PanelSection.planned => plannedTodos([created], now).isNotEmpty,
+      _PanelSection.completed ||
+      _PanelSection.settings ||
+      _PanelSection.help => false,
+    };
     setState(() {
       _todos.add(created);
       _selectedTodoId = created.id;
-      _section = switch (todoCategory(created, DateTime.now())) {
-        TodoCategory.today ||
-        TodoCategory.completedToday => _PanelSection.today,
-        TodoCategory.earlier => _PanelSection.earlier,
-        TodoCategory.planned => _PanelSection.planned,
-        TodoCategory.completedHistory => _PanelSection.completed,
-      };
+      if (!remainsVisible) {
+        _section = earlierTodos([created], now).isNotEmpty
+            ? _PanelSection.earlier
+            : _PanelSection.today;
+      }
       _todoController.clear();
       _newTodoRecurrence = TodoRecurrence.none;
       _newTodoReminderOffsetMinutes = null;
@@ -417,15 +424,17 @@ class _ControlPanelPageState extends State<ControlPanelPage>
     bool completed, {
     TodoEntry? before,
     TodoEntry? after,
+    bool preserveDueAt = false,
   }) async {
     if (!_todos.any((todo) => todo.id == dragged.id)) return;
     final targetDay = _startOfDay(day);
     final targetItems =
-        _todos
+        (preserveDueAt ? todayPanelTodos(_todos, targetDay) : _todos)
             .where(
               (todo) =>
                   (todo.completedAt != null) == completed &&
-                  _isSameDay(todo.dueAt ?? todo.createdAt, targetDay) &&
+                  (preserveDueAt ||
+                      _isSameDay(todo.dueAt ?? todo.createdAt, targetDay)) &&
                   todo.id != dragged.id,
             )
             .toList()
@@ -444,8 +453,10 @@ class _ControlPanelPageState extends State<ControlPanelPage>
       ..insert(
         insertIndex,
         dragged.copyWith(
-          dueAt: targetDay,
-          dueAtSource: TodoDueAtSource.user,
+          dueAt: preserveDueAt ? dragged.dueAt : targetDay,
+          dueAtSource: preserveDueAt
+              ? dragged.dueAtSource
+              : TodoDueAtSource.user,
           clearRemindedAt: true,
           completedAt: completed
               ? (dragged.completedAt ?? DateTime.now())
@@ -771,10 +782,13 @@ class _ControlPanelPageState extends State<ControlPanelPage>
     } else if (data is TodoEntry) {
       await _dropTodo(
         data,
-        _startOfDay(target.dueAt ?? target.createdAt),
+        _section == _PanelSection.today
+            ? DateTime.now()
+            : _startOfDay(target.dueAt ?? target.createdAt),
         target.completedAt != null,
         after: after ? target : null,
         before: after ? null : target,
+        preserveDueAt: _section == _PanelSection.today,
       );
     }
   }
@@ -1047,9 +1061,13 @@ class _ControlPanelPageState extends State<ControlPanelPage>
           selected: _section,
           counts: _navigationCounts(),
           onSelected: (section) {
+            final sectionChanged = section != _section;
             if (_editingTodoId != null) _finishEditing();
             if (_editingSubtaskId != null) _finishEditingSubtask();
-            setState(() => _section = section);
+            setState(() {
+              _section = section;
+              if (sectionChanged) _selectedTodoId = null;
+            });
           },
         ),
         const VerticalDivider(width: 1, thickness: 1, color: Color(0xffe5e7eb)),
@@ -1543,6 +1561,62 @@ class _ControlPanelPageState extends State<ControlPanelPage>
     ],
   );
 
+  Widget _buildTodoMetadata(TodoEntry todo) {
+    final metadata = <Widget>[];
+    if (todo.subtasks.isNotEmpty) {
+      metadata.add(
+        Text(
+          '${todo.subtasks.where((item) => item.isCompleted).length}/${todo.subtasks.length}',
+          style: const TextStyle(fontSize: 12, color: Color(0xff6b7280)),
+        ),
+      );
+    }
+    if (todo.recurrence != TodoRecurrence.none) {
+      metadata.add(
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              todoRecurrenceLabel(todo.recurrence),
+              style: const TextStyle(fontSize: 12, color: Color(0xff6b7280)),
+            ),
+            const SizedBox(width: 4),
+            _RecurrenceInputButton(
+              visible: true,
+              value: todo.recurrence,
+              onChanged: (value) => _setTodoRecurrence(todo, value),
+            ),
+          ],
+        ),
+      );
+    }
+    if (todo.dueAt != null) {
+      metadata.add(
+        Text(
+          key: ValueKey('todo-due-at-${todo.id}'),
+          '截止 ${_formatTodoDateTime(todo.dueAt!)}',
+          style: const TextStyle(fontSize: 12, color: Color(0xff6b7280)),
+        ),
+      );
+    }
+
+    if (metadata.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: 2),
+      child: Wrap(
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          metadata.first,
+          for (final item in metadata.skip(1))
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [const Text(' · '), item],
+            ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildTodoRowBody(
     TodoEntry todo, {
     required bool completed,
@@ -1662,58 +1736,7 @@ class _ControlPanelPageState extends State<ControlPanelPage>
                         completed,
                         draggable: titleDraggable,
                       ),
-                    if (todo.subtasks.isNotEmpty ||
-                        todo.recurrence != TodoRecurrence.none ||
-                        todo.dueAt != null)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 2),
-                        child: Wrap(
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          children: [
-                            if (todo.subtasks.isNotEmpty)
-                              Text(
-                                '${todo.subtasks.where((item) => item.isCompleted).length}/${todo.subtasks.length}',
-                                style: const TextStyle(
-                                  fontSize: 12,
-                                  color: Color(0xff6b7280),
-                                ),
-                              ),
-                            if (todo.subtasks.isNotEmpty &&
-                                (todo.recurrence != TodoRecurrence.none ||
-                                    todo.dueAt != null))
-                              const Text(' · '),
-                            if (todo.recurrence != TodoRecurrence.none) ...[
-                              Text(
-                                todoRecurrenceLabel(todo.recurrence),
-                                style: const TextStyle(
-                                  fontSize: 12,
-                                  color: Color(0xff6b7280),
-                                ),
-                              ),
-                              const SizedBox(width: 4),
-                              _RecurrenceInputButton(
-                                visible: true,
-                                value: todo.recurrence,
-                                onChanged: (value) =>
-                                    _setTodoRecurrence(todo, value),
-                              ),
-                            ],
-                            if (todo.dueAt != null)
-                              if (todo.subtasks.isNotEmpty ||
-                                  todo.recurrence != TodoRecurrence.none)
-                                const Text(' · '),
-                            if (todo.dueAt != null)
-                              Text(
-                                key: ValueKey('todo-due-at-${todo.id}'),
-                                '截止 ${_formatTodoDateTime(todo.dueAt!)}',
-                                style: const TextStyle(
-                                  fontSize: 12,
-                                  color: Color(0xff6b7280),
-                                ),
-                              ),
-                          ],
-                        ),
-                      ),
+                    _buildTodoMetadata(todo),
                   ],
                 ),
               ),
@@ -2702,8 +2725,6 @@ enum TodoRecurrence { none, daily, weekly, monthly }
 
 enum TodoDueAtSource { user, recurrence }
 
-enum TodoCategory { today, earlier, planned, completedToday, completedHistory }
-
 TodoEntry? nextRecurringTodo(
   TodoEntry todo,
   Iterable<TodoEntry> todos, [
@@ -3222,16 +3243,17 @@ DateTime _defaultTodoDueDate(DateTime value, TodoRecurrence recurrence) =>
       TodoRecurrence.none || TodoRecurrence.daily => _endOfDay(value),
     };
 
-List<TodoEntry> todayPanelTodos(Iterable<TodoEntry> todos, DateTime today) =>
-    todos
-        .where(
-          (todo) =>
-              (todo.completedAt == null &&
-                  (todo.dueAt == null || _isSameDay(todo.dueAt!, today))) ||
-              (todo.completedAt != null &&
-                  _isSameDay(todo.completedAt!, today)),
-        )
-        .toList(growable: false);
+List<TodoEntry> todayPanelTodos(Iterable<TodoEntry> todos, DateTime today) {
+  final start = _startOfDay(today);
+  return todos
+      .where(
+        (todo) =>
+            (todo.completedAt == null &&
+                (todo.dueAt == null || !todo.dueAt!.isBefore(start))) ||
+            (todo.completedAt != null && _isSameDay(todo.completedAt!, today)),
+      )
+      .toList(growable: false);
+}
 
 List<TodoEntry> earlierTodos(Iterable<TodoEntry> todos, DateTime today) => todos
     .where(
@@ -3270,20 +3292,6 @@ List<TodoEntry> visibleBubbleTodos(Iterable<TodoEntry> todos, DateTime today) {
 
 int compareBubbleTodos(TodoEntry a, TodoEntry b, DateTime today) {
   return todoSortAt(a).compareTo(todoSortAt(b));
-}
-
-TodoCategory todoCategory(TodoEntry todo, DateTime today) {
-  if (todo.completedAt != null) {
-    return _isSameDay(todo.completedAt!, today)
-        ? TodoCategory.completedToday
-        : TodoCategory.completedHistory;
-  }
-  if (todo.dueAt == null || _isSameDay(todo.dueAt!, today)) {
-    return TodoCategory.today;
-  }
-  return todo.dueAt!.isBefore(_startOfDay(today))
-      ? TodoCategory.earlier
-      : TodoCategory.planned;
 }
 
 List<TodoEntry> completeTodoAndGenerateNext(
@@ -3743,6 +3751,8 @@ class _PanelDateTimePicker extends StatefulWidget {
 }
 
 class _PanelDateTimePickerState extends State<_PanelDateTimePicker> {
+  static const _footerControlHeight = 32.0;
+
   late DateTime _selectedDate;
   late DateTime _visibleMonth;
   late TextEditingController _dateController;
@@ -4040,42 +4050,45 @@ class _PanelDateTimePickerState extends State<_PanelDateTimePicker> {
     );
   }
 
-  Widget _buildFooter() => Padding(
-    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-    child: Row(
-      crossAxisAlignment: CrossAxisAlignment.end,
-      children: [
-        Expanded(
-          child: _buildInputGroup(
-            '日期',
-            _dateController,
-            _onDateChanged,
-            Icons.calendar_today_outlined,
-            'YYYY-MM-DD',
-          ),
-        ),
-        if (widget.showTime) ...[
-          const SizedBox(width: 8),
+  Widget _buildFooter() => Theme(
+    data: Theme.of(context).copyWith(visualDensity: VisualDensity.standard),
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
           Expanded(
             child: _buildInputGroup(
-              '时间',
-              _timeController,
-              (_) => setState(() {}),
-              Icons.access_time_outlined,
-              'HH:MM',
+              const ValueKey('panel-date-input'),
+              '日期',
+              _dateController,
+              _onDateChanged,
+              'YYYY-MM-DD',
             ),
           ),
-        ],
-        const SizedBox(width: 8),
-        SizedBox(
-          width: 72,
-          height: 36,
-          child: OutlinedButton(
+          if (widget.showTime) ...[
+            const SizedBox(width: 8),
+            Expanded(
+              child: _buildInputGroup(
+                const ValueKey('panel-time-input'),
+                '时间',
+                _timeController,
+                (_) => setState(() {}),
+                'HH:MM',
+              ),
+            ),
+          ],
+          const SizedBox(width: 8),
+          OutlinedButton(
             key: const ValueKey('panel-date-time-cancel-button'),
             style: OutlinedButton.styleFrom(
+              fixedSize: const Size(72, _footerControlHeight),
+              minimumSize: Size.zero,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
               backgroundColor: Colors.white,
               foregroundColor: const Color(0xff0078d4),
               side: const BorderSide(color: Color(0xff0078d4), width: 1),
+              padding: EdgeInsets.zero,
               shape: const RoundedRectangleBorder(
                 borderRadius: BorderRadius.all(Radius.circular(4)),
               ),
@@ -4083,16 +4096,17 @@ class _PanelDateTimePickerState extends State<_PanelDateTimePicker> {
             onPressed: () => Navigator.of(context).pop(),
             child: const Text('取消', style: TextStyle(fontSize: 12)),
           ),
-        ),
-        const SizedBox(width: 8),
-        SizedBox(
-          width: 72,
-          height: 36,
-          child: FilledButton(
+          const SizedBox(width: 8),
+          FilledButton(
             key: const ValueKey('panel-date-time-confirm-button'),
             style: FilledButton.styleFrom(
+              fixedSize: const Size(72, _footerControlHeight),
+              minimumSize: Size.zero,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
               backgroundColor: const Color(0xff0078d4),
               disabledBackgroundColor: const Color(0xffbfdbf7),
+              side: const BorderSide(color: Color(0xff0078d4), width: 1),
+              padding: EdgeInsets.zero,
               shape: const RoundedRectangleBorder(
                 borderRadius: BorderRadius.all(Radius.circular(4)),
               ),
@@ -4119,16 +4133,16 @@ class _PanelDateTimePickerState extends State<_PanelDateTimePicker> {
                 : null,
             child: const Text('确定', style: TextStyle(fontSize: 12)),
           ),
-        ),
-      ],
+        ],
+      ),
     ),
   );
 
   Widget _buildInputGroup(
+    Key inputKey,
     String label,
     TextEditingController controller,
     ValueChanged<String> onChanged,
-    IconData icon,
     String hint,
   ) => SizedBox(
     height: 51,
@@ -4137,15 +4151,19 @@ class _PanelDateTimePickerState extends State<_PanelDateTimePicker> {
       children: [
         SizedBox(
           height: 13,
-          child: Text(
-            label,
-            style: const TextStyle(fontSize: 11, color: Color(0xff4b5563)),
+          child: Padding(
+            padding: const EdgeInsets.only(left: 14),
+            child: Text(
+              label,
+              style: const TextStyle(fontSize: 11, color: Color(0xff4b5563)),
+            ),
           ),
         ),
         const SizedBox(height: 6),
         SizedBox(
-          height: 32,
+          height: _footerControlHeight,
           child: TextField(
+            key: inputKey,
             controller: controller,
             cursorWidth: _panelCursorWidth,
             onChanged: onChanged,
@@ -4155,27 +4173,22 @@ class _PanelDateTimePickerState extends State<_PanelDateTimePicker> {
             style: const TextStyle(fontSize: 12, color: Color(0xff111827)),
             decoration: InputDecoration(
               hintText: hint,
-              isDense: true,
+              isDense: false,
               contentPadding: const EdgeInsets.symmetric(
                 horizontal: 10,
                 vertical: 8,
               ),
-              suffixIcon: Icon(icon, size: 14, color: const Color(0xff6b7280)),
-              suffixIconConstraints: const BoxConstraints.tightFor(
-                width: 32,
-                height: 32,
-              ),
               border: const OutlineInputBorder(
                 borderRadius: BorderRadius.all(Radius.circular(4)),
-                borderSide: BorderSide(color: Color(0xffd1d5db)),
+                borderSide: BorderSide(color: Color(0xffd1d5db), width: 1),
               ),
               enabledBorder: const OutlineInputBorder(
                 borderRadius: BorderRadius.all(Radius.circular(4)),
-                borderSide: BorderSide(color: Color(0xffd1d5db)),
+                borderSide: BorderSide(color: Color(0xffd1d5db), width: 1),
               ),
               focusedBorder: const OutlineInputBorder(
                 borderRadius: BorderRadius.all(Radius.circular(4)),
-                borderSide: BorderSide(color: Color(0xff0078d4)),
+                borderSide: BorderSide(color: Color(0xff0078d4), width: 1),
               ),
             ),
           ),
