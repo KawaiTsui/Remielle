@@ -5206,7 +5206,7 @@ class _AnimatedGifState extends State<AnimatedGif> {
               width: _displaySize.width,
               height: _displaySize.height,
               fit: BoxFit.none,
-              filterQuality: FilterQuality.none,
+              filterQuality: FilterQuality.medium,
             ),
           ),
       ],
