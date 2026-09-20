@@ -217,7 +217,7 @@ try {
   Start-Sleep -Milliseconds 500
   Move-Item -LiteralPath $root -Destination $backup -Force
   Move-Item -LiteralPath $temp -Destination $root -Force
-  Start-Process -FilePath $Executable -WorkingDirectory $root -WindowStyle Hidden
+  Start-Process -FilePath $Executable -ArgumentList '--force-show' -WorkingDirectory $root -WindowStyle Normal
   Remove-Item -LiteralPath $backup -Recurse -Force -ErrorAction SilentlyContinue
 } catch {
   if (Test-Path -LiteralPath $backup) {
@@ -225,7 +225,7 @@ try {
       Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
     }
     Move-Item -LiteralPath $backup -Destination $root -Force
-    Start-Process -FilePath $Executable -WorkingDirectory $root -WindowStyle Hidden -ErrorAction SilentlyContinue
+    Start-Process -FilePath $Executable -ArgumentList '--force-show' -WorkingDirectory $root -WindowStyle Normal -ErrorAction SilentlyContinue
   }
 } finally {
   Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue
@@ -285,6 +285,7 @@ class _BubbleScrollPhysics extends ClampingScrollPhysics {
 
 Future<void> main(List<String> args) async {
   final isControlPanel = args.contains('--control-panel');
+  final forceShow = args.contains('--force-show');
   final isBubbleWindow = args.firstOrNull == 'multi_window';
   WidgetsFlutterBinding.ensureInitialized();
   await windowManager.ensureInitialized();
@@ -350,11 +351,12 @@ Future<void> main(List<String> args) async {
   final primaryDisplay = await screenRetriever.getPrimaryDisplay();
   final visibleSize = primaryDisplay.visibleSize ?? primaryDisplay.size;
   final positionUsable =
+      !forceShow &&
       savedPosition != null &&
       savedPosition.dx + windowSize.width > 0 &&
       savedPosition.dy + windowSize.height > 0 &&
-      savedPosition.dx < visibleSize.width &&
-      savedPosition.dy < visibleSize.height;
+      savedPosition.dx < visibleSize.width - 40 &&
+      savedPosition.dy < visibleSize.height - 40;
   final options = WindowOptions(
     size: windowSize,
     minimumSize: Size(
@@ -367,6 +369,9 @@ Future<void> main(List<String> args) async {
     titleBarStyle: TitleBarStyle.hidden,
     alwaysOnTop: true,
   );
+  // Load and migrate persistent data before showing the transparent window.
+  // A failed load must not leave an invisible input-blocking window behind.
+  final panelData = await _PanelDataStore.load();
   await windowManager.waitUntilReadyToShow(options, () async {
     await windowManager.setAsFrameless();
     await windowManager.setBackgroundColor(Colors.transparent);
@@ -379,7 +384,6 @@ Future<void> main(List<String> args) async {
     await windowManager.show();
     await windowManager.focus();
   });
-  final panelData = await _PanelDataStore.load();
   runApp(
     RemielleApp(
       initialBubbleVisible: panelData.bubbleVisibleByDefault,

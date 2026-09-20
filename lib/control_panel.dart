@@ -4756,7 +4756,7 @@ class _PanelDataStore {
   static Future<T> _withLock<T>(Future<T> Function() action) async {
     await _lockFile.parent.create(recursive: true);
     final lock = await _lockFile.open(mode: FileMode.append);
-    await lock.lock(FileLock.exclusive);
+    await lock.lock(FileLock.blockingExclusive);
     try {
       return await action();
     } finally {
@@ -4767,9 +4767,12 @@ class _PanelDataStore {
 
   static Future<_PanelData> _readUnlocked() async {
     if (!await _file.exists()) return const _PanelData.defaults();
-    final decoded = jsonDecode(await _file.readAsString());
+    var decoded = jsonDecode(await _file.readAsString());
     if (decoded is! Map<String, dynamic>) {
       throw const FormatException('Todo data must be a JSON object.');
+    }
+    if (_isLegacyData(decoded)) {
+      decoded = await _migrateLegacyData(decoded);
     }
     final todosJson = decoded['todos'];
     if (todosJson is! List) {
@@ -4793,6 +4796,72 @@ class _PanelDataStore {
       bubbleVisibleByDefault: _requiredBool(decoded, 'bubbleVisibleByDefault'),
       autoUpdate: _requiredBool(decoded, 'autoUpdate'),
     );
+  }
+
+  static bool _isLegacyData(Map<String, dynamic> data) {
+    final todos = data['todos'];
+    return data['bubbleVisibleByDefault'] is! bool ||
+        data['autoUpdate'] is! bool ||
+        todos is List &&
+            todos.any(
+              (item) =>
+                  item is Map &&
+                  (item['subtasks'] is! List ||
+                      item['recurrence'] is! String ||
+                      item['dueAtSource'] is! String),
+            );
+  }
+
+  static Future<Map<String, dynamic>> _migrateLegacyData(
+    Map<String, dynamic> source,
+  ) async {
+    final backup = File('${_file.path}.bak-v1.1.0');
+    if (!await backup.exists()) {
+      await _file.copy(backup.path);
+    }
+    final todos = source['todos'];
+    if (todos is! List) {
+      throw const FormatException('Todo data field "todos" must be a list.');
+    }
+    final migratedTodos = todos.map((item) {
+      if (item is! Map) {
+        throw const FormatException('Every todo must be a JSON object.');
+      }
+      final todo = Map<String, dynamic>.from(item);
+      todo['recurrence'] ??= TodoRecurrence.none.name;
+      todo['subtasks'] ??= <dynamic>[];
+      todo['dueAtSource'] ??= TodoDueAtSource.user.name;
+      todo['generatedByCompletion'] ??= false;
+      todo['nextTodoUserModified'] ??= false;
+      todo['reminderEnabled'] ??= false;
+      return todo;
+    }).toList();
+    final migrated = Map<String, dynamic>.from(source)
+      ..['todos'] = migratedTodos
+      ..['launchAtStartup'] = source['launchAtStartup'] is bool
+          ? source['launchAtStartup']
+          : false
+      ..['exitTrayOnPetExit'] = source['exitTrayOnPetExit'] is bool
+          ? source['exitTrayOnPetExit']
+          : source['exitTrayOnClose'] is bool
+          ? source['exitTrayOnClose']
+          : true
+      ..['skipTodoDeleteConfirmation'] =
+          source['skipTodoDeleteConfirmation'] is bool
+          ? source['skipTodoDeleteConfirmation']
+          : false
+      ..['bubbleVisibleByDefault'] = source['bubbleVisibleByDefault'] is bool
+          ? source['bubbleVisibleByDefault']
+          : true
+      ..['autoUpdate'] = source['autoUpdate'] is bool
+          ? source['autoUpdate']
+          : false;
+    for (final todo in migratedTodos) {
+      TodoEntry.fromJson(todo);
+    }
+    await _temporaryFile.writeAsString(jsonEncode(migrated), flush: true);
+    await _temporaryFile.rename(_file.path);
+    return migrated;
   }
 
   static bool _requiredBool(Map<String, dynamic> json, String key) {
