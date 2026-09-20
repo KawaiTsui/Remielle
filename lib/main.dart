@@ -5,6 +5,7 @@ import 'dart:math';
 import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:desktop_multi_window/desktop_multi_window.dart';
@@ -663,7 +664,7 @@ class _PetHomeState extends State<PetHome> with WindowListener, TrayListener {
     unawaited(_refreshTodos());
     unawaited(_initializeTodoWatcher());
     _scheduleMidnightArchive();
-    unawaited(_scheduleNextReminder());
+    unawaited(_syncTodoReminders());
     _scheduleRandomNormalEnd();
     unawaited(_checkForUpdates());
     unawaited(_initializePetWindow());
@@ -733,6 +734,9 @@ class _PetHomeState extends State<PetHome> with WindowListener, TrayListener {
         }
       case 'bubbleClosed':
         if (mounted) setState(() => _bubbleVisible = false);
+      case 'reminderConfirmed':
+        if (mounted) setState(() => _reminderTodos = const []);
+        unawaited(_refreshTodos());
       case 'bubbleHeightChanged':
         if (mounted) {
           setState(() => _bubbleHeight = (call.arguments as num).toDouble());
@@ -769,18 +773,26 @@ class _PetHomeState extends State<PetHome> with WindowListener, TrayListener {
       case 'showReminder':
         final ids = (call.arguments as List).cast<int>().toSet();
         final data = await _PanelDataStore.load();
+        final wasReminderActive = _reminderTodos.isNotEmpty;
         if (mounted) {
           setState(() {
-            _reminderTodos = data.todos
-                .where((todo) => ids.contains(todo.id))
-                .toList();
+            final existingIds = _reminderTodos.map((todo) => todo.id).toSet();
+            _reminderTodos = [
+              ..._reminderTodos,
+              ...data.todos.where(
+                (todo) =>
+                    ids.contains(todo.id) && !existingIds.contains(todo.id),
+              ),
+            ];
             _todos = List.unmodifiable(_reminderTodos);
             _showingAllTodosCompleted = false;
             _bubbleVisible = true;
           });
         }
-        await windowManager.show();
-        await windowManager.focus();
+        if (!wasReminderActive) {
+          await windowManager.show();
+          await windowManager.focus();
+        }
       case 'showUpdate':
         final arguments = (call.arguments as Map).cast<String, String>();
         if (mounted) {
@@ -931,6 +943,12 @@ class _PetHomeState extends State<PetHome> with WindowListener, TrayListener {
     super.dispose();
   }
 
+  Future<void> _syncTodoReminders() async {
+    if (widget.windowRole != PetWindowRole.pet) return;
+    await _checkTodoReminders();
+    await _scheduleNextReminder();
+  }
+
   Future<void> _checkTodoReminders() async {
     final data = await _PanelDataStore.load();
     if (!mounted) return;
@@ -945,18 +963,25 @@ class _PetHomeState extends State<PetHome> with WindowListener, TrayListener {
     }).toList();
     await _saveBubbleTodos(data, stamped);
     if (!mounted) return;
+    final wasReminderActive = _reminderTodos.isNotEmpty;
     setState(() {
-      _reminderTodos = due;
+      final existingIds = _reminderTodos.map((todo) => todo.id).toSet();
+      _reminderTodos = [
+        ..._reminderTodos,
+        ...due.where((todo) => !existingIds.contains(todo.id)),
+      ];
       _bubbleVisible = true;
       _showingAllTodosCompleted = false;
-      _todos = List.unmodifiable(due);
+      _todos = List.unmodifiable(_reminderTodos);
     });
     await _peerWindowController?.invoke(
       'showReminder',
       due.map((todo) => todo.id).toList(),
     );
-    await windowManager.show();
-    await windowManager.focus();
+    if (!wasReminderActive) {
+      await windowManager.show();
+      await windowManager.focus();
+    }
     unawaited(_scheduleNextReminder());
   }
 
@@ -982,10 +1007,14 @@ class _PetHomeState extends State<PetHome> with WindowListener, TrayListener {
   }
 
   @override
-  void onTrayIconMouseDown() => trayManager.popUpContextMenu();
+  void onTrayIconMouseDown() =>
+      // ignore: deprecated_member_use
+      trayManager.popUpContextMenu(bringAppToFront: true);
 
   @override
-  void onTrayIconRightMouseDown() => trayManager.popUpContextMenu();
+  void onTrayIconRightMouseDown() =>
+      // ignore: deprecated_member_use
+      trayManager.popUpContextMenu(bringAppToFront: true);
 
   @override
   void onTrayMenuItemClick(MenuItem item) {
@@ -1235,7 +1264,14 @@ class _PetHomeState extends State<PetHome> with WindowListener, TrayListener {
     final data = await _PanelDataStore.load();
     if (!mounted) return;
     final now = DateTime.now();
-    final visibleTodos = visibleBubbleTodos(data.todos, now);
+    final visibleTodos = _reminderTodos.isEmpty
+        ? visibleBubbleTodos(data.todos, now)
+        : data.todos
+              .where(
+                (todo) =>
+                    _reminderTodos.any((reminder) => reminder.id == todo.id),
+              )
+              .toList();
     final next = List<TodoEntry>.unmodifiable(visibleTodos);
     if (_todos.length == next.length &&
         _todos.asMap().entries.every(
@@ -1269,8 +1305,9 @@ class _PetHomeState extends State<PetHome> with WindowListener, TrayListener {
     _PanelData current,
     List<TodoEntry> todos,
   ) async {
-    await _PanelDataStore.save(
-      _PanelData(
+    final committed = await _PanelDataStore.mergeAndSave(
+      base: current,
+      desired: _PanelData(
         todos: List.unmodifiable(todos),
         launchAtStartup: current.launchAtStartup,
         exitTrayOnPetExit: current.exitTrayOnPetExit,
@@ -1282,7 +1319,7 @@ class _PetHomeState extends State<PetHome> with WindowListener, TrayListener {
     if (mounted) {
       final now = DateTime.now();
       setState(() {
-        final visibleTodos = visibleBubbleTodos(todos, now);
+        final visibleTodos = visibleBubbleTodos(committed.todos, now);
         _todos = List.unmodifiable(visibleTodos);
       });
     }
@@ -1294,29 +1331,39 @@ class _PetHomeState extends State<PetHome> with WindowListener, TrayListener {
       _bubbleTodoFocusNode.unfocus();
       return;
     }
-    final current = await _PanelDataStore.load();
-    final nextId =
-        current.todos.fold<int>(0, (maxId, todo) => max(maxId, todo.id)) + 1;
-    final todos = List<TodoEntry>.of(current.todos)
-      ..add(
-        TodoEntry(
-          id: nextId,
-          title: title,
-          createdAt: DateTime.now(),
-          recurrence: _bubbleTodoRecurrence,
-          dueAt: _bubbleTodoDueAt,
-          dueAtSource: _bubbleTodoRecurrence == TodoRecurrence.none
-              ? TodoDueAtSource.user
-              : TodoDueAtSource.recurrence,
-          reminderEnabled: _bubbleTodoReminderOffsetMinutes != null,
-          reminderOffsetMinutes: _bubbleTodoReminderOffsetMinutes,
-          reminderAt: _bubbleTodoReminderAt,
-          recurrenceSeriesId: _bubbleTodoRecurrence == TodoRecurrence.none
-              ? null
-              : nextId.toString(),
+    final now = DateTime.now();
+    final recurrence = _bubbleTodoRecurrence;
+    final dueAt = _bubbleTodoDueAt;
+    final reminderOffsetMinutes = _bubbleTodoReminderOffsetMinutes;
+    final reminderAt = _bubbleTodoReminderAt;
+    final committed = await _PanelDataStore.update((latest) {
+      final nextId =
+          latest.todos.fold<int>(0, (maxId, todo) => max(maxId, todo.id)) + 1;
+      final created = TodoEntry(
+        id: nextId,
+        title: title,
+        createdAt: now,
+        recurrence: recurrence,
+        dueAt: dueAt,
+        dueAtSource: recurrence == TodoRecurrence.none
+            ? TodoDueAtSource.user
+            : TodoDueAtSource.recurrence,
+        reminderEnabled: reminderOffsetMinutes != null,
+        reminderOffsetMinutes: reminderOffsetMinutes,
+        reminderAt: reminderAt,
+        recurrenceSeriesId: recurrence == TodoRecurrence.none
+            ? null
+            : nextId.toString(),
+      );
+      return latest.copyWith(todos: [...latest.todos, created]);
+    });
+    if (mounted) {
+      setState(
+        () => _todos = List.unmodifiable(
+          visibleBubbleTodos(committed.todos, now),
         ),
       );
-    await _saveBubbleTodos(current, todos);
+    }
     _bubbleTodoController.clear();
     _bubbleTodoRecurrence = TodoRecurrence.none;
     _bubbleTodoDueAt = null;
@@ -1654,8 +1701,14 @@ class _PetHomeState extends State<PetHome> with WindowListener, TrayListener {
       }
       await _saveBubbleTodos(current, todos);
     });
-    _bubbleHierarchyQueue = operation.catchError((_) {});
-    await operation;
+    _bubbleHierarchyQueue = operation;
+    try {
+      await operation;
+    } finally {
+      if (identical(_bubbleHierarchyQueue, operation)) {
+        _bubbleHierarchyQueue = Future<void>.value();
+      }
+    }
   }
 
   Future<void> _setBubbleTodoRecurrence(
@@ -2066,10 +2119,10 @@ class _PetHomeState extends State<PetHome> with WindowListener, TrayListener {
     _todoFileWatcher = file.parent.watch().listen((event) {
       if (!event.path.toLowerCase().endsWith('control_panel.json')) return;
       _todoRefreshDebounce?.cancel();
-      _todoRefreshDebounce = Timer(
-        const Duration(milliseconds: 100),
-        _refreshTodos,
-      );
+      _todoRefreshDebounce = Timer(const Duration(milliseconds: 100), () {
+        unawaited(_refreshTodos());
+        unawaited(_syncTodoReminders());
+      });
     });
   }
 
@@ -2510,7 +2563,9 @@ class _PetHomeState extends State<PetHome> with WindowListener, TrayListener {
       backgroundColor: Colors.transparent,
       body: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onSecondaryTapDown: (_) => trayManager.popUpContextMenu(),
+        onSecondaryTapDown: (_) =>
+            // ignore: deprecated_member_use
+            trayManager.popUpContextMenu(bringAppToFront: true),
         child: Listener(
           key: const ValueKey('pet-pointer-listener'),
           behavior: HitTestBehavior.opaque,
@@ -2573,6 +2628,9 @@ class _PetHomeState extends State<PetHome> with WindowListener, TrayListener {
             onReminderConfirmed: () {
               setState(() => _reminderTodos = const []);
               unawaited(_refreshTodos());
+              if (widget.windowRole == PetWindowRole.bubble) {
+                unawaited(_peerWindowController?.invoke('reminderConfirmed'));
+              }
             },
             controller: _bubbleTodoController,
             recurrence: _bubbleTodoRecurrence,
@@ -3129,12 +3187,12 @@ class _TodoSpeechBubbleState extends State<_TodoSpeechBubble> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     if (widget.reminderActive)
-                      SizedBox(
-                        width: double.infinity,
-                        height: 32,
-                        child: FilledButton(
-                          onPressed: widget.onReminderConfirmed,
-                          child: const Text('确认'),
+                      const Text(
+                        '🔔 今天还有任务没完成哦！',
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xffff69b4),
                         ),
                       )
                     else
@@ -3175,7 +3233,7 @@ class _TodoSpeechBubbleState extends State<_TodoSpeechBubble> {
                           ],
                         ),
                       ),
-                    const SizedBox(height: 5),
+                    SizedBox(height: widget.reminderActive ? 14 : 5),
                     if (updateStatus != _UpdateStatus.idle)
                       _UpdateNotice(
                         info: updateInfo,
@@ -3192,48 +3250,36 @@ class _TodoSpeechBubbleState extends State<_TodoSpeechBubble> {
                           context,
                         ).copyWith(scrollbars: false),
                         child: widget.reminderActive
-                            ? Column(
-                                children: [
-                                  const Text('今天还有任务没完成哦！'),
-                                  const SizedBox(height: 8),
-                                  Expanded(
-                                    child: ListView.builder(
-                                      itemCount: todos.length,
-                                      itemBuilder: (context, index) =>
-                                          _TodoBubbleRow(
-                                            todo: todos[index],
-                                            editing: false,
-                                            editController: _editController,
-                                            editFocusNode: _editFocusNode,
-                                            editFieldRegionKey:
-                                                _editFieldRegionKey,
-                                            onEditTap: () {},
-                                            onEditSubmitted: () {},
-                                            onBlankTap: onBlankTap,
-                                            onToggle: () =>
-                                                onToggle(todos[index]),
-                                            addingSubtask: false,
-                                            onAddSubtask: () {},
-                                            onSubmitSubtask: (_) async {},
-                                            onToggleSubtask: (_) async {},
-                                            onRenameSubtask: (_, _) async {},
-                                            onDeleteSubtask: (_) async {},
-                                            onMakeSubtask: (_) async {},
-                                            onMakeSubtaskAt:
-                                                (
-                                                  _, {
-                                                  String? targetSubtaskId,
-                                                  bool after = false,
-                                                }) async {},
-                                            onRecurrenceChanged: (_) {},
-                                            onMenu: (_) {},
-                                            onPromoteSubtask:
-                                                widget.onPromoteSubtask,
-                                            onMoveSubtask: widget.onMoveSubtask,
-                                          ),
-                                    ),
-                                  ),
-                                ],
+                            ? ListView.builder(
+                                itemCount: todos.length,
+                                itemBuilder: (context, index) => _TodoBubbleRow(
+                                  todo: todos[index],
+                                  editing: false,
+                                  editController: _editController,
+                                  editFocusNode: _editFocusNode,
+                                  editFieldRegionKey: _editFieldRegionKey,
+                                  onEditTap: () {},
+                                  onEditSubmitted: () {},
+                                  onBlankTap: onBlankTap,
+                                  onToggle: () => onToggle(todos[index]),
+                                  addingSubtask: false,
+                                  onAddSubtask: () {},
+                                  onSubmitSubtask: (_) async {},
+                                  onToggleSubtask: (_) async {},
+                                  onRenameSubtask: (_, _) async {},
+                                  onDeleteSubtask: (_) async {},
+                                  onMakeSubtask: (_) async {},
+                                  onMakeSubtaskAt:
+                                      (
+                                        _, {
+                                        String? targetSubtaskId,
+                                        bool after = false,
+                                      }) async {},
+                                  onRecurrenceChanged: (_) {},
+                                  onMenu: (_) {},
+                                  onPromoteSubtask: widget.onPromoteSubtask,
+                                  onMoveSubtask: widget.onMoveSubtask,
+                                ),
                               )
                             : widget.showAllTodosCompleted
                             ? const _BubbleEmptyPlaceholder(
@@ -3349,95 +3395,116 @@ class _TodoSpeechBubbleState extends State<_TodoSpeechBubble> {
                       ),
                     ),
                     const SizedBox(height: 16),
-                    SizedBox(
-                      height: 32,
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Container(
-                              height: 32,
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
+                    if (widget.reminderActive)
+                      SizedBox(
+                        key: const ValueKey('bubble-reminder-confirm-button'),
+                        width: double.infinity,
+                        height: 32,
+                        child: FilledButton(
+                          onPressed: widget.onReminderConfirmed,
+                          style: FilledButton.styleFrom(
+                            backgroundColor: const Color(0xffffb6c1),
+                            foregroundColor: Colors.white,
+                            disabledBackgroundColor: const Color(0xffffdce2),
+                            shape: const RoundedRectangleBorder(
+                              borderRadius: BorderRadius.all(
+                                Radius.circular(6),
                               ),
-                              alignment: Alignment.centerLeft,
-                              decoration: BoxDecoration(
-                                color: const Color(0xfffff0f3),
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                              child: TextFieldTapRegion(
-                                child: Row(
-                                  children: [
-                                    Expanded(
-                                      child: TextField(
-                                        controller: controller,
-                                        focusNode: focusNode,
-                                        onSubmitted: (_) => onAdd(),
-                                        textInputAction: TextInputAction.done,
-                                        cursorWidth: _bubbleCursorWidth,
-                                        style: const TextStyle(
-                                          fontSize: 12,
-                                          color: Color(0xff4a4a4a),
-                                        ),
-                                        decoration: const InputDecoration(
-                                          border: InputBorder.none,
-                                          isDense: true,
-                                          contentPadding: EdgeInsets.zero,
+                            ),
+                          ),
+                          child: const Text('确认'),
+                        ),
+                      )
+                    else
+                      SizedBox(
+                        height: 32,
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Container(
+                                height: 32,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                ),
+                                alignment: Alignment.centerLeft,
+                                decoration: BoxDecoration(
+                                  color: const Color(0xfffff0f3),
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: TextFieldTapRegion(
+                                  child: Row(
+                                    children: [
+                                      Expanded(
+                                        child: TextField(
+                                          controller: controller,
+                                          focusNode: focusNode,
+                                          onSubmitted: (_) => onAdd(),
+                                          textInputAction: TextInputAction.done,
+                                          cursorWidth: _bubbleCursorWidth,
+                                          style: const TextStyle(
+                                            fontSize: 12,
+                                            color: Color(0xff4a4a4a),
+                                          ),
+                                          decoration: const InputDecoration(
+                                            border: InputBorder.none,
+                                            isDense: true,
+                                            contentPadding: EdgeInsets.zero,
+                                          ),
                                         ),
                                       ),
-                                    ),
-                                    if (controller.text.isNotEmpty) ...[
-                                      _RecurrenceInputButton(
-                                        key: const ValueKey(
-                                          'bubble-recurrence-button',
+                                      if (controller.text.isNotEmpty) ...[
+                                        _RecurrenceInputButton(
+                                          key: const ValueKey(
+                                            'bubble-recurrence-button',
+                                          ),
+                                          visible: true,
+                                          value: recurrence,
+                                          onChanged: onRecurrenceChanged,
+                                          bubbleStyle: true,
                                         ),
-                                        visible: true,
-                                        value: recurrence,
-                                        onChanged: onRecurrenceChanged,
-                                        bubbleStyle: true,
-                                      ),
-                                      _BubbleInputIconButton(
-                                        key: const ValueKey(
-                                          'bubble-due-date-button',
+                                        _BubbleInputIconButton(
+                                          key: const ValueKey(
+                                            'bubble-due-date-button',
+                                          ),
+                                          tooltip: '截止日期',
+                                          icon: LucideIcons.calendarDays300,
+                                          active: true,
+                                          onPressed: onDueDatePressed,
                                         ),
-                                        tooltip: '截止日期',
-                                        icon: Icons.calendar_today_outlined,
-                                        active: true,
-                                        onPressed: onDueDatePressed,
-                                      ),
-                                      _BubbleReminderButton(
-                                        key: const ValueKey(
-                                          'bubble-reminder-button',
+                                        _BubbleReminderButton(
+                                          key: const ValueKey(
+                                            'bubble-reminder-button',
+                                          ),
+                                          active: draftReminderActive,
+                                          onSelected: onReminderSelected,
                                         ),
-                                        active: draftReminderActive,
-                                        onSelected: onReminderSelected,
-                                      ),
+                                      ],
                                     ],
-                                  ],
+                                  ),
                                 ),
                               ),
                             ),
-                          ),
-                          const SizedBox(width: 6),
-                          Listener(
-                            onPointerUp: (_) => onAdd(),
-                            child: Container(
-                              width: 32,
-                              height: 32,
-                              decoration: BoxDecoration(
-                                color: const Color(0xffffb6c1),
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                              alignment: Alignment.center,
-                              child: const Icon(
-                                Icons.add,
-                                size: 15,
-                                color: Colors.white,
+                            const SizedBox(width: 6),
+                            Listener(
+                              onPointerUp: (_) => onAdd(),
+                              child: Container(
+                                width: 32,
+                                height: 32,
+                                decoration: BoxDecoration(
+                                  color: const Color(0xffffb6c1),
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                alignment: Alignment.center,
+                                child: const Icon(
+                                  Icons.add,
+                                  size: 15,
+                                  color: Colors.white,
+                                ),
                               ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
-                    ),
                   ],
                 ),
               ),
@@ -3515,7 +3582,7 @@ class _BubbleInputIconButton extends StatelessWidget {
           backgroundColor: WidgetStatePropertyAll(Colors.transparent),
           shadowColor: WidgetStatePropertyAll(Colors.transparent),
         ),
-        icon: Icon(icon, size: 15, color: const Color(0xffffb6c1)),
+        icon: Icon(icon, size: 17, color: const Color(0xffffb6c1)),
       ),
     ),
   );
@@ -3572,10 +3639,8 @@ class _BubbleReminderButton extends StatelessWidget {
             shadowColor: WidgetStatePropertyAll(Colors.transparent),
           ),
           icon: Icon(
-            active
-                ? Icons.notifications_active_outlined
-                : Icons.notifications_none_outlined,
-            size: 16,
+            active ? LucideIcons.bellRing300 : LucideIcons.bell300,
+            size: 17,
             color: const Color(0xffffb6c1),
           ),
           color: const Color(0xfffffbfc),
@@ -4210,7 +4275,7 @@ List<InlineSpan> _bubbleTodoStatusSpans(TodoEntry todo) {
   }
   if (todo.reminderEnabled) {
     final reminderAt = todo.reminderAt ?? reminderTimeFor(todo);
-    statusLines.add(TextSpan(text: '提醒：${_bubbleTodoTime(reminderAt)}'));
+    statusLines.add(TextSpan(text: '提醒：${_bubbleTodoDateTime(reminderAt)}'));
   }
   return statusLines;
 }
@@ -4430,7 +4495,7 @@ class _TodoBubbleRow extends StatelessWidget {
                   : const Color(0xff4a4a4a),
               decoration: completed ? TextDecoration.lineThrough : null,
             );
-            return Row(
+            final row = Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 GestureDetector(
@@ -4538,6 +4603,7 @@ class _TodoBubbleRow extends StatelessWidget {
                     ],
                   ),
                 ),
+                if (!completed) const SizedBox(width: 8),
                 if (!completed)
                   SizedBox.square(
                     dimension: 18,
@@ -4562,6 +4628,7 @@ class _TodoBubbleRow extends StatelessWidget {
                   ),
               ],
             );
+            return _bubbleTodoStatusTooltip(todo, row);
           },
         ),
       ),
@@ -4579,8 +4646,7 @@ class _TodoBubbleRow extends StatelessWidget {
         children: [Text(todo.title, softWrap: true, style: textStyle)],
       ),
     );
-    final title = _bubbleTodoStatusTooltip(todo, titleContent);
-    if (!draggable) return title;
+    if (!draggable) return titleContent;
     return LongPressDraggable<TodoEntry>(
       data: todo,
       delay: const Duration(milliseconds: 180),
@@ -4596,12 +4662,16 @@ class _TodoBubbleRow extends StatelessWidget {
           child: Text(todo.title, overflow: TextOverflow.ellipsis),
         ),
       ),
-      child: title,
+      child: titleContent,
     );
   }
 
   Widget _buildSubtaskRows() => Padding(
-    padding: const EdgeInsets.only(top: 2, left: 12),
+    padding: EdgeInsets.only(
+      top: 2,
+      left: 7,
+      right: todo.completedAt == null ? 26 : 0,
+    ),
     child: Column(
       children: todo.subtasks
           .asMap()
@@ -4993,7 +5063,7 @@ class _BubbleNewSubtaskEditorState extends State<_BubbleNewSubtaskEditor> {
 
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(top: 3, left: 12),
+    padding: const EdgeInsets.only(top: 3, left: 7, right: 26),
     child: Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [

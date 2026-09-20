@@ -4,6 +4,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:remielle/main.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 class _FakePeer implements PetWindowPeer {
   final calls = <({String method, Object? arguments})>[];
@@ -177,7 +178,7 @@ void main() {
     await tester.enterText(find.byType(TextField), 'due-date');
     await tester.pump();
 
-    await tester.tap(find.byIcon(Icons.calendar_today_outlined));
+    await tester.tap(find.byKey(const ValueKey('bubble-due-date-button')));
     await tester.pumpAndSettle();
 
     final picker = find.byKey(const ValueKey('bubble-date-time-picker'));
@@ -217,7 +218,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(picker, findsNothing);
 
-    await tester.tap(find.byIcon(Icons.calendar_today_outlined));
+    await tester.tap(find.byKey(const ValueKey('bubble-due-date-button')));
     await tester.pumpAndSettle();
     await tester.tap(
       find.byKey(const ValueKey('bubble-date-time-cancel-button')),
@@ -631,8 +632,14 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('add-todo-button')));
       await tester.pump();
     }
-    await tester.drag(find.byType(ListView), const Offset(0, -240));
-    await tester.pump();
+    await tester.drag(
+      find.descendant(
+        of: find.byKey(const ValueKey('todo-blank-add-area')),
+        matching: find.byType(ListView),
+      ),
+      const Offset(0, -240),
+    );
+    await tester.pumpAndSettle();
     expect(
       find.descendant(
         of: find.byKey(const ValueKey('todo-blank-add-area')),
@@ -640,7 +647,169 @@ void main() {
       ),
       findsOneWidget,
     );
-    expect(find.text('任务详情'), findsOneWidget);
+    expect(find.text('任务详情'), findsNothing);
+    expect(find.byKey(const ValueKey('todo-details')), findsOneWidget);
+  });
+
+  testWidgets('长任务详情可独立滚动且底部操作始终可用', (tester) async {
+    await tester.pumpWidget(const ControlPanelApp());
+    await tester.pump();
+    await tester.enterText(
+      find.byKey(const ValueKey('todo-input')),
+      List.filled(30, '整理本周的设计反馈与下一步安排').join('，'),
+    );
+    await tester.tap(find.byKey(const ValueKey('add-todo-button')));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+
+    final deleteButton = find.byKey(const ValueKey('detail-delete-todo'));
+    final before = tester.getRect(deleteButton);
+    await tester.drag(
+      find.byKey(const ValueKey('todo-details-scroll-1')),
+      const Offset(0, -2000),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.getRect(deleteButton), before);
+    expect(find.text('截止日期').hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    await tester.tap(deleteButton);
+    await tester.pumpAndSettle();
+    expect(find.text('删除 Todo'), findsOneWidget);
+  });
+
+  testWidgets('详情中的完成与撤销操作可用且按钮尺寸一致', (tester) async {
+    await tester.pumpWidget(const ControlPanelApp());
+    await tester.pump();
+    await tester.enterText(find.byKey(const ValueKey('todo-input')), '详情操作');
+    await tester.tap(find.byKey(const ValueKey('add-todo-button')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('detail-todo-checkbox-1')));
+    await tester.pumpAndSettle();
+
+    final restore = find.widgetWithText(OutlinedButton, '撤销完成');
+    expect(
+      tester.getSize(restore),
+      tester.getSize(find.byKey(const ValueKey('detail-delete-todo'))),
+    );
+    await tester.tap(restore);
+    await tester.pumpAndSettle();
+    expect(find.text('撤销完成'), findsNothing);
+    expect(find.byKey(const ValueKey('todo-row-1')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('详情可直接设置和移除日期、提醒及重复', (tester) async {
+    await tester.pumpWidget(const ControlPanelApp());
+    await tester.pump();
+    await tester.enterText(find.byKey(const ValueKey('todo-input')), '可编辑的详情');
+    await tester.tap(find.byKey(const ValueKey('add-todo-button')));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('detail-dueDate')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(PopupMenuItem<String>, '明天'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('todo-due-at-1')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('detail-dueDate')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('移除截止日期'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('todo-due-at-1')), findsNothing);
+
+    await tester.tap(find.byKey(const ValueKey('detail-reminder')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('明天 9:00'));
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('detail-reminder')),
+        matching: find.text('未设置'),
+      ),
+      findsNothing,
+    );
+    await tester.tap(find.byKey(const ValueKey('detail-reminder')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('移除提醒'));
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('detail-reminder')),
+        matching: find.text('未设置'),
+      ),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.byKey(const ValueKey('detail-recurrence')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('每周'));
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('detail-recurrence')),
+        matching: find.text('每周'),
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(find.byKey(const ValueKey('detail-recurrence')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('不循环'));
+    await tester.pumpAndSettle();
+    expect(find.text('不重复'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('detail-dueDate')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('自定义日期'));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey('panel-date-time-cancel-button')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('todo-due-at-1')), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('气泡与面板输入框使用相同的圆角细线图标', (tester) async {
+    final expected = [
+      LucideIcons.repeat300,
+      LucideIcons.calendarDays300,
+      LucideIcons.bell300,
+    ];
+    await _pumpBubbleWindow(tester, _FakePeer());
+    await tester.enterText(find.byType(TextField), '图标检查');
+    await tester.pump();
+    for (final (index, name) in [
+      'recurrence',
+      'due-date',
+      'reminder',
+    ].indexed) {
+      final icon = tester.widget<Icon>(
+        find.descendant(
+          of: find.byKey(ValueKey('bubble-$name-button')),
+          matching: find.byType(Icon),
+        ),
+      );
+      expect(icon.icon, expected[index]);
+      expect(icon.size, 17);
+    }
+    await tester.pumpWidget(const ControlPanelApp());
+    await tester.pump();
+    await tester.enterText(find.byKey(const ValueKey('todo-input')), '图标检查');
+    await tester.pump();
+    for (final (index, name) in [
+      'recurrence',
+      'due-date',
+      'reminder',
+    ].indexed) {
+      final icon = tester.widget<Icon>(
+        find.descendant(
+          of: find.byKey(ValueKey('todo-$name-button')),
+          matching: find.byType(Icon),
+        ),
+      );
+      expect(icon.icon, expected[index]);
+      expect(icon.size, 17);
+    }
   });
 
   testWidgets('控制面板空 Todo 提交会结束输入状态', (tester) async {
@@ -697,7 +866,7 @@ void main() {
 
     await tester.enterText(input, '循环草稿');
     await tester.pump();
-    await tester.tap(find.byIcon(Icons.sync));
+    await tester.tap(find.byKey(const ValueKey('bubble-recurrence-button')));
     await tester.pumpAndSettle();
 
     expect(find.text('每天'), findsOneWidget);
@@ -988,7 +1157,7 @@ void main() {
     expect(recurring.single.completedAt, isNull);
   });
 
-  test('Todo 时间和完成状态可以序列化，并兼容旧数据', () {
+  test('Todo 时间和完成状态可以序列化，损坏数据会失败', () {
     final createdAt = DateTime(2026, 8, 17, 9, 30);
     final completedAt = DateTime(2026, 8, 17, 10, 15);
     final restored = TodoEntry.fromJson(
@@ -1015,12 +1184,13 @@ void main() {
     final recurringRestored = TodoEntry.fromJson(recurring.toJson());
     expect(recurringRestored.dueAtSource, TodoDueAtSource.recurrence);
 
-    final legacy = TodoEntry.fromJson({'id': 8, 'title': '旧任务'});
-    expect(legacy.completedAt, isNull);
-    expect(legacy.createdAt, isNotNull);
+    expect(
+      () => TodoEntry.fromJson({'id': 8, 'title': '损坏任务'}),
+      throwsFormatException,
+    );
   });
 
-  test('Todo 子项可以序列化，并兼容没有子项的旧数据', () {
+  test('Todo 子项可以序列化，缺失子项数据会失败', () {
     final todo = TodoEntry(
       id: 9,
       title: '父项',
@@ -1106,7 +1276,10 @@ void main() {
     );
     expect(todos.length, 3);
     expect(todos.last.title, 'A3');
-    expect(TodoEntry.fromJson({'id': 10, 'title': '旧任务'}).subtasks, isEmpty);
+    expect(
+      () => TodoEntry.fromJson({'id': 10, 'title': '损坏任务'}),
+      throwsFormatException,
+    );
   });
 
   test('循环 Todo 生成下一期时重置子项完成状态', () {
@@ -1393,23 +1566,24 @@ void main() {
     await mouse.removePointer();
   });
 
-  testWidgets('双击 Todo 文字编辑并点击空白处提交', (tester) async {
+  testWidgets('详情页单击 Todo 文字编辑并提交', (tester) async {
     await tester.pumpWidget(const ControlPanelApp());
     await tester.pump();
     await tester.enterText(find.byKey(const ValueKey('todo-input')), '原始内容');
     await tester.tap(find.byKey(const ValueKey('add-todo-button')));
     await tester.pump();
 
-    await tester.tap(find.byKey(const ValueKey('todo-title-1')));
-    await tester.pump(const Duration(milliseconds: 80));
-    await tester.tap(find.byKey(const ValueKey('todo-title-1')));
+    final detailTitle = find.descendant(
+      of: find.byKey(const ValueKey('todo-details')),
+      matching: find.text('原始内容'),
+    );
+    await tester.tap(detailTitle);
     await tester.pumpAndSettle();
     final editInput = find.byKey(const ValueKey('edit-todo-input-1'));
     expect(editInput, findsOneWidget);
     await tester.enterText(editInput, '修改后的内容');
 
-    final page = find.byKey(const ValueKey('todo-blank-add-area'));
-    await tester.tapAt(tester.getBottomRight(page) - const Offset(24, 24));
+    await tester.testTextInput.receiveAction(TextInputAction.done);
     await tester.pumpAndSettle();
 
     expect(editInput, findsNothing);
@@ -1438,6 +1612,35 @@ void main() {
           key.value.startsWith('subtask-checkbox-1-');
     });
     expect(tester.getSize(subtaskCheckbox), const Size.square(13));
+
+    final detailCheck = find.byWidgetPredicate((widget) {
+      final key = widget.key;
+      return key is ValueKey<String> &&
+          key.value.startsWith('detail-subtask-check-');
+    });
+    expect(
+      tester.getTopLeft(detailCheck).dx,
+      tester
+          .getTopLeft(find.byKey(const ValueKey('detail-todo-checkbox-1')))
+          .dx,
+    );
+    final detailTitle = find.descendant(
+      of: find.byKey(const ValueKey('todo-details')),
+      matching: find.text('子项原文'),
+    );
+    expect(
+      tester.getTopLeft(detailTitle).dx - tester.getTopRight(detailCheck).dx,
+      12,
+    );
+    expect(
+      tester.getTopLeft(detailTitle).dy,
+      lessThan(
+        tester.getTopLeft(find.byKey(const ValueKey('detail-dueDate'))).dy,
+      ),
+    );
+    expect(find.text('子任务'), findsNothing);
+    expect(find.text('1 / 1'), findsNothing);
+    expect(tester.getSize(detailCheck), const Size.square(14));
 
     final subtaskTitle = find.text('子项原文').first;
     await tester.tap(subtaskTitle);
@@ -1474,6 +1677,71 @@ void main() {
 
     expect(find.text('子项修改后'), findsWidgets);
     expect(find.byType(TextField), findsOneWidget);
+  });
+
+  testWidgets('带子项的 Todo 点击父项标题可以展开详情', (tester) async {
+    await tester.pumpWidget(const ControlPanelApp());
+    await tester.pump();
+    await tester.enterText(find.byKey(const ValueKey('todo-input')), '带子项的父任务');
+    await tester.tap(find.byKey(const ValueKey('add-todo-button')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('add-subtask-1')));
+    await tester.pump();
+    await tester.enterText(
+      find.byKey(const ValueKey('new-subtask-input-1')),
+      '子项',
+    );
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('close-todo-details')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('todo-details')), findsNothing);
+
+    await tester.tap(find.byKey(const ValueKey('todo-title-1')));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('todo-details')), findsOneWidget);
+    expect(find.text('子项'), findsWidgets);
+
+    await tester.tap(find.byKey(const ValueKey('todo-title-1')));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('todo-details')), findsNothing);
+  });
+
+  testWidgets('新增子项输入行显示并对齐未完成勾选框', (tester) async {
+    await tester.pumpWidget(const ControlPanelApp());
+    await tester.pump();
+    await tester.enterText(find.byKey(const ValueKey('todo-input')), '父任务');
+    await tester.tap(find.byKey(const ValueKey('add-todo-button')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('add-subtask-1')));
+    await tester.pump();
+    await tester.enterText(
+      find.byKey(const ValueKey('new-subtask-input-1')),
+      '已有子项',
+    );
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('add-subtask-1')));
+    await tester.pumpAndSettle();
+    final newCheckbox = find.byKey(const ValueKey('new-subtask-checkbox'));
+    final existingCheckbox = find.byWidgetPredicate((widget) {
+      final key = widget.key;
+      return key is ValueKey<String> &&
+          key.value.startsWith('subtask-checkbox-1-');
+    });
+    expect(newCheckbox, findsOneWidget);
+    expect(tester.getSize(newCheckbox), const Size.square(13));
+    expect(
+      tester.getTopLeft(newCheckbox).dx,
+      tester.getTopLeft(existingCheckbox).dx,
+    );
+    expect(
+      tester.getTopLeft(find.byKey(const ValueKey('new-subtask-input-1'))).dx -
+          tester.getTopRight(newCheckbox).dx,
+      8,
+    );
   });
 
   testWidgets('Todo 右键菜单可以进入编辑并按回车提交', (tester) async {
@@ -1550,7 +1818,7 @@ void main() {
         find.descendant(of: button, matching: find.byType(Icon)),
       );
       expect(icon.size, 17);
-      expect(icon.weight, 200);
+      expect(icon.icon!.fontFamily, 'Lucide300');
     }
     await mouse.removePointer();
   });
@@ -1577,7 +1845,7 @@ void main() {
     expect(dueText.style!.fontSize, 12);
   });
 
-  testWidgets('panel due date uses the Figma date-time dialog', (tester) async {
+  testWidgets('控制面板输入框截止日期使用控制面板日期弹窗', (tester) async {
     await tester.pumpWidget(const ControlPanelApp());
     await tester.pump();
 
@@ -1588,96 +1856,13 @@ void main() {
 
     final picker = find.byKey(const ValueKey('panel-date-time-picker'));
     expect(picker, findsOneWidget);
-    expect(tester.getSize(picker), const Size(500, 362));
-    expect(find.text('选择日期'), findsOneWidget);
-    final dialog = tester.widget<Dialog>(
-      find.ancestor(of: picker, matching: find.byType(Dialog)),
-    );
-    expect(dialog.clipBehavior, Clip.antiAlias);
-    expect(
-      (dialog.shape! as RoundedRectangleBorder).borderRadius,
-      const BorderRadius.all(Radius.circular(8)),
-    );
-    final cancelButton = tester.widget<OutlinedButton>(
-      find.byKey(const ValueKey('panel-date-time-cancel-button')),
-    );
-    expect(cancelButton.style!.backgroundColor!.resolve({}), Colors.white);
-    expect(
-      cancelButton.style!.side!.resolve({}),
-      const BorderSide(color: Color(0xff0078d4), width: 1),
-    );
-    expect(cancelButton.style!.fixedSize!.resolve({}), const Size(72, 32));
-    expect(cancelButton.style!.minimumSize!.resolve({}), Size.zero);
-    expect(cancelButton.style!.tapTargetSize, MaterialTapTargetSize.shrinkWrap);
     expect(
       find.byKey(const ValueKey('panel-date-time-confirm-button')),
       findsOneWidget,
     );
-    final confirmButton = tester.widget<FilledButton>(
-      find.byKey(const ValueKey('panel-date-time-confirm-button')),
-    );
     expect(
-      confirmButton.style!.side!.resolve({}),
-      const BorderSide(color: Color(0xff0078d4), width: 1),
-    );
-    expect(confirmButton.style!.fixedSize!.resolve({}), const Size(72, 32));
-    expect(confirmButton.style!.minimumSize!.resolve({}), Size.zero);
-    expect(
-      confirmButton.style!.tapTargetSize,
-      MaterialTapTargetSize.shrinkWrap,
-    );
-    final dateInput = find.byKey(const ValueKey('panel-date-input'));
-    expect(dateInput, findsOneWidget);
-    final dateField = tester.widget<TextField>(dateInput);
-    expect(dateField.decoration!.isDense, isFalse);
-    expect(
-      (dateField.decoration!.enabledBorder! as OutlineInputBorder)
-          .borderSide
-          .width,
-      1,
-    );
-    expect(
-      (dateField.decoration!.focusedBorder! as OutlineInputBorder)
-          .borderSide
-          .width,
-      1,
-    );
-    expect(
-      find.descendant(
-        of: picker,
-        matching: find.byIcon(Icons.calendar_today_outlined),
-      ),
-      findsNothing,
-    );
-    expect(tester.getSize(dateInput).height, 32);
-    expect(
-      tester.getTopLeft(dateInput).dy,
-      greaterThanOrEqualTo(tester.getTopLeft(picker).dy + 294),
-    );
-    expect(
-      tester.getTopLeft(dateInput).dy,
-      tester
-          .getTopLeft(
-            find.byKey(const ValueKey('panel-date-time-cancel-button')),
-          )
-          .dy,
-    );
-    final dateLabel = find.descendant(of: picker, matching: find.text('日期'));
-    final dateEditable = find.descendant(
-      of: dateInput,
-      matching: find.byType(EditableText),
-    );
-    expect(
-      tester.getTopLeft(dateEditable).dx,
-      closeTo(tester.getTopLeft(dateLabel).dx, 0.1),
-    );
-    expect(
-      tester.getTopLeft(dateInput).dy,
-      tester
-          .getTopLeft(
-            find.byKey(const ValueKey('panel-date-time-confirm-button')),
-          )
-          .dy,
+      find.byKey(const ValueKey('panel-date-time-cancel-button')),
+      findsOneWidget,
     );
   });
 
@@ -1696,9 +1881,24 @@ void main() {
     expect(find.byKey(const ValueKey('panel-date-time-picker')), findsNothing);
   });
 
-  testWidgets('panel custom reminder uses the Figma date-time dialog', (
-    tester,
-  ) async {
+  testWidgets('控制面板日期浮层没有全屏阴影且保留浮层投影', (tester) async {
+    await tester.pumpWidget(const ControlPanelApp());
+    await tester.pump();
+    await tester.enterText(find.byKey(const ValueKey('todo-input')), '浮层位置');
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('todo-due-date-button')));
+    await tester.pumpAndSettle();
+
+    final picker = find.byKey(const ValueKey('panel-date-time-picker'));
+    expect(picker, findsOneWidget);
+    expect(
+      tester.widget<ModalBarrier>(find.byType(ModalBarrier).last).color,
+      isNull,
+    );
+    expect(find.byType(Dialog), findsNothing);
+  });
+
+  testWidgets('控制面板输入框自定义提醒使用控制面板日期弹窗', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.windows;
     try {
       await tester.pumpWidget(const ControlPanelApp());
@@ -1719,56 +1919,14 @@ void main() {
       findsOneWidget,
     );
     final picker = find.byKey(const ValueKey('panel-date-time-picker'));
-    expect(find.text('选择日期和时间'), findsOneWidget);
     final inputs = find.descendant(
       of: picker,
       matching: find.byType(TextField),
     );
     expect(inputs, findsNWidgets(2));
     expect(
-      find.descendant(
-        of: picker,
-        matching: find.byIcon(Icons.access_time_outlined),
-      ),
-      findsNothing,
-    );
-    expect(
-      tester.getTopLeft(inputs.at(0)).dy,
-      greaterThanOrEqualTo(tester.getTopLeft(picker).dy + 294),
-    );
-    expect(
-      tester.getTopLeft(inputs.at(1)).dy,
-      greaterThanOrEqualTo(tester.getTopLeft(picker).dy + 294),
-    );
-    expect(
-      tester.getTopLeft(find.byKey(const ValueKey('panel-date-input'))).dy,
-      tester.getTopLeft(find.byKey(const ValueKey('panel-time-input'))).dy,
-    );
-    final timeInput = find.byKey(const ValueKey('panel-time-input'));
-    expect(tester.widget<TextField>(timeInput).decoration!.isDense, isFalse);
-    final timeLabel = find.descendant(of: picker, matching: find.text('时间'));
-    final timeEditable = find.descendant(
-      of: timeInput,
-      matching: find.byType(EditableText),
-    );
-    expect(
-      tester.getTopLeft(timeEditable).dx,
-      closeTo(tester.getTopLeft(timeLabel).dx, 0.1),
-    );
-    expect(
-      tester.getTopLeft(find.byKey(const ValueKey('panel-time-input'))).dy,
-      tester
-          .getTopLeft(
-            find.byKey(const ValueKey('panel-date-time-confirm-button')),
-          )
-          .dy,
-    );
-    final controlHeights = [
-      find.byKey(const ValueKey('panel-date-input')),
-      find.byKey(const ValueKey('panel-time-input')),
-      find.byKey(const ValueKey('panel-date-time-cancel-button')),
       find.byKey(const ValueKey('panel-date-time-confirm-button')),
-    ].map((finder) => tester.getSize(finder).height);
-    expect(controlHeights, everyElement(32));
+      findsOneWidget,
+    );
   });
 }
