@@ -36,7 +36,7 @@ const _bubbleWindowTitle = 'remielle-bubble';
 const _minPetScale = 0.5;
 const _maxPetScale = 2.0;
 const _petScalePerDragPixel = 0.005;
-const _remielleVersion = '1.0.3';
+const _remielleVersion = '1.1.0';
 const _githubRepository = 'KawaiTsui/Remielle';
 const _bubbleCursorWidth = 1.0;
 const _bubbleSelectionColor = Color(0xffffb6c1);
@@ -64,7 +64,7 @@ class _UpdateService {
     try {
       final request = await client.getUrl(
         Uri.parse(
-          'https://api.github.com/repos/$_githubRepository/releases/latest',
+          'https://api.github.com/repos/$_githubRepository/releases?per_page=20',
         ),
       );
       request.headers
@@ -77,29 +77,32 @@ class _UpdateService {
         return null;
       }
       final data = jsonDecode(await response.transform(utf8.decoder).join());
-      if (data is! Map<String, dynamic> || data['tag_name'] is! String) {
+      if (data is! List) {
         return null;
       }
-      final version = (data['tag_name'] as String).replaceFirst(
-        RegExp('^v'),
-        '',
-      );
-      final assets = data['assets'];
-      if (assets is! List) {
+      _UpdateInfo? newest;
+      for (final release in data.whereType<Map<String, dynamic>>()) {
+        final tag = release['tag_name'];
+        final assets = release['assets'];
+        if (tag is! String || assets is! List) continue;
+        final version = tag.replaceFirst(RegExp('^v'), '');
+        final asset = assets.whereType<Map<String, dynamic>>().firstWhere(
+          (item) =>
+              item['name'] is String &&
+              (item['name'] as String).contains('windows-x64') &&
+              (item['name'] as String).endsWith('.zip'),
+          orElse: () => <String, dynamic>{},
+        );
+        final url = asset['browser_download_url'];
+        if (url is! String || !_isNewer(version)) continue;
+        if (newest == null || _isNewerThan(version, newest.version)) {
+          newest = _UpdateInfo(version: version, downloadUrl: url);
+        }
+      }
+      if (newest == null) {
         return null;
       }
-      final asset = assets.whereType<Map<String, dynamic>>().firstWhere(
-        (item) =>
-            item['name'] is String &&
-            (item['name'] as String).contains('windows-x64') &&
-            (item['name'] as String).endsWith('.zip'),
-        orElse: () => <String, dynamic>{},
-      );
-      final url = asset['browser_download_url'];
-      if (url is! String || !_isNewer(version)) {
-        return null;
-      }
-      return _UpdateInfo(version: version, downloadUrl: url);
+      return newest;
     } catch (_) {
       return null;
     } finally {
@@ -246,6 +249,10 @@ try {
   }
 
   static bool _isNewer(String remote) {
+    return _isNewerThan(remote, _remielleVersion);
+  }
+
+  static bool _isNewerThan(String remote, String local) {
     List<int> parse(String value) => value
         .split('.')
         .map(
@@ -253,7 +260,7 @@ try {
               int.tryParse(part.replaceFirst(RegExp(r'[^0-9].*'), '')) ?? 0,
         )
         .toList();
-    final a = parse(remote), b = parse(_remielleVersion);
+    final a = parse(remote), b = parse(local);
     for (var i = 0; i < max(a.length, b.length); i++) {
       final av = i < a.length ? a[i] : 0, bv = i < b.length ? b[i] : 0;
       if (av != bv) return av > bv;
