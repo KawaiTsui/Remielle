@@ -22,7 +22,7 @@
 
 前往 [Releases](../../releases) 下载最新版本：
 
-- `remielle-windows-x64-v1.1.0-beta.zip`
+- `remielle-windows-x64-v1.1.1-beta.zip`
 
 ## 使用方法
 
