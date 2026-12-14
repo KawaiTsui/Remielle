@@ -32,6 +32,8 @@ migrate_working_dir/
 .pub/
 /build/
 /coverage/
+# 打包产物与可运行版归档（已移至 F:\Program Files\Remielle，不入库）
+/dist/
 
 # Symbolication related
 app.*.symbols
