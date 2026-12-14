@@ -36,7 +36,8 @@ const _bubbleWindowTitle = 'remielle-bubble';
 const _minPetScale = 0.5;
 const _maxPetScale = 2.0;
 const _petScalePerDragPixel = 0.005;
-const _remielleVersion = '1.1.0';
+const _remielleVersion = '1.1.1';
+const _appFontFamily = 'Microsoft YaHei';
 const _githubRepository = 'KawaiTsui/Remielle';
 const _bubbleCursorWidth = 1.0;
 const _bubbleSelectionColor = Color(0xffffb6c1);
@@ -50,9 +51,14 @@ const _menuShape = RoundedRectangleBorder(
 enum _UpdateStatus { idle, available, downloading, failed }
 
 class _UpdateInfo {
-  const _UpdateInfo({required this.version, required this.downloadUrl});
+  const _UpdateInfo({
+    required this.version,
+    required this.downloadUrl,
+    required this.sizeBytes,
+  });
   final String version;
   final String downloadUrl;
+  final int sizeBytes;
 }
 
 class _UpdateService {
@@ -94,9 +100,19 @@ class _UpdateService {
           orElse: () => <String, dynamic>{},
         );
         final url = asset['browser_download_url'];
-        if (url is! String || !_isNewer(version)) continue;
+        final sizeBytes = asset['size'];
+        if (url is! String ||
+            sizeBytes is! int ||
+            sizeBytes <= 0 ||
+            !_isNewer(version)) {
+          continue;
+        }
         if (newest == null || _isNewerThan(version, newest.version)) {
-          newest = _UpdateInfo(version: version, downloadUrl: url);
+          newest = _UpdateInfo(
+            version: version,
+            downloadUrl: url,
+            sizeBytes: sizeBytes,
+          );
         }
       }
       if (newest == null) {
@@ -115,7 +131,11 @@ class _UpdateService {
       '${requestFile.path}.${DateTime.now().microsecondsSinceEpoch}.pending',
     );
     await pending.writeAsString(
-      jsonEncode({'version': info.version, 'downloadUrl': info.downloadUrl}),
+      jsonEncode({
+        'version': info.version,
+        'downloadUrl': info.downloadUrl,
+        'sizeBytes': info.sizeBytes,
+      }),
       flush: true,
     );
     if (await requestFile.exists()) await requestFile.delete();
@@ -129,10 +149,12 @@ class _UpdateService {
       await requestFile.delete();
       if (data is Map &&
           data['version'] is String &&
-          data['downloadUrl'] is String) {
+          data['downloadUrl'] is String &&
+          data['sizeBytes'] is int) {
         return _UpdateInfo(
           version: data['version'] as String,
           downloadUrl: data['downloadUrl'] as String,
+          sizeBytes: data['sizeBytes'] as int,
         );
       }
     } catch (_) {
@@ -145,7 +167,7 @@ class _UpdateService {
 
   static Future<File> download(
     _UpdateInfo info,
-    ValueChanged<double> progress,
+    Future<void> Function(int receivedBytes) onProgress,
   ) async {
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 10);
@@ -167,15 +189,13 @@ class _UpdateService {
       try {
         final sink = file.openWrite();
         var received = 0;
+        await onProgress(received);
         await for (final chunk in response) {
           sink.add(chunk);
           received += chunk.length;
-          if (response.contentLength > 0) {
-            progress(received / response.contentLength);
-          }
+          await onProgress(received);
         }
         await sink.close();
-        progress(1);
         return file;
       } catch (_) {
         try {
@@ -507,7 +527,7 @@ class _WindowControllerPeer implements PetWindowPeer {
 }
 
 ThemeData _theme() => ThemeData(
-  fontFamily: 'Microsoft YaHei',
+  fontFamily: _appFontFamily,
   colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xffe986a9)),
   useMaterial3: true,
 );
@@ -644,7 +664,7 @@ class _PetHomeState extends State<PetHome> with WindowListener, TrayListener {
   List<TodoEntry> _todos = const [];
   _UpdateInfo? _updateInfo;
   _UpdateStatus _updateStatus = _UpdateStatus.idle;
-  double _updateProgress = 0;
+  int _updateDownloadedBytes = 0;
   StreamSubscription<FileSystemEvent>? _updateRequestWatcher;
   bool _takingUpdateRequest = false;
   bool _showingAllTodosCompleted = false;
@@ -743,6 +763,15 @@ class _PetHomeState extends State<PetHome> with WindowListener, TrayListener {
         if (_bubbleVisible) {
           await _peerWindowController!.invoke('show');
         }
+        final update = _updateInfo;
+        if (update != null) {
+          await _peerWindowController!.invoke('showUpdate', {
+            'version': update.version,
+            'downloadUrl': update.downloadUrl,
+            'sizeBytes': update.sizeBytes,
+          });
+          await _publishUpdateState();
+        }
       case 'bubbleClosed':
         if (mounted) setState(() => _bubbleVisible = false);
       case 'reminderConfirmed':
@@ -758,6 +787,10 @@ class _PetHomeState extends State<PetHome> with WindowListener, TrayListener {
       case 'petEvent':
         final event = call.arguments;
         if (event is String) _handlePetEvent(event);
+      case 'startUpdate':
+        await _downloadUpdate();
+      case 'dismissUpdate':
+        await _dismissUpdate();
       default:
         throw MissingPluginException(
           'Unknown pet window method: ${call.method}',
@@ -805,18 +838,30 @@ class _PetHomeState extends State<PetHome> with WindowListener, TrayListener {
           await windowManager.focus();
         }
       case 'showUpdate':
-        final arguments = (call.arguments as Map).cast<String, String>();
+        final arguments = Map<String, dynamic>.from(call.arguments as Map);
         if (mounted) {
           setState(() {
             _updateInfo = _UpdateInfo(
-              version: arguments['version']!,
-              downloadUrl: arguments['downloadUrl']!,
+              version: arguments['version'] as String,
+              downloadUrl: arguments['downloadUrl'] as String,
+              sizeBytes: arguments['sizeBytes'] as int,
             );
             _updateStatus = _UpdateStatus.available;
+            _updateDownloadedBytes = 0;
             _bubbleVisible = true;
           });
         }
         await windowManager.show();
+      case 'updateState':
+        final arguments = Map<String, dynamic>.from(call.arguments as Map);
+        if (mounted) {
+          setState(() {
+            _updateStatus = _UpdateStatus.values.byName(
+              arguments['status'] as String,
+            );
+            _updateDownloadedBytes = arguments['downloadedBytes'] as int;
+          });
+        }
       case 'showAllCompleted':
         if (mounted) {
           setState(() {
@@ -850,6 +895,7 @@ class _PetHomeState extends State<PetHome> with WindowListener, TrayListener {
       await _peerWindowController?.invoke('showUpdate', {
         'version': update.version,
         'downloadUrl': update.downloadUrl,
+        'sizeBytes': update.sizeBytes,
       });
       if (!_petVisible) await _showPet();
       unawaited(_downloadUpdate());
@@ -872,13 +918,18 @@ class _PetHomeState extends State<PetHome> with WindowListener, TrayListener {
     await _peerWindowController?.invoke('showUpdate', {
       'version': update.version,
       'downloadUrl': update.downloadUrl,
+      'sizeBytes': update.sizeBytes,
     });
     if (settings.autoUpdate) unawaited(_downloadUpdate());
   }
 
-  void _dismissUpdate() {
+  Future<void> _dismissUpdate() async {
     if (!mounted) return;
-    setState(() => _updateStatus = _UpdateStatus.idle);
+    setState(() {
+      _updateStatus = _UpdateStatus.idle;
+      _updateDownloadedBytes = 0;
+    });
+    await _publishUpdateState();
   }
 
   Future<void> _downloadUpdate() async {
@@ -886,19 +937,58 @@ class _PetHomeState extends State<PetHome> with WindowListener, TrayListener {
     if (update == null || _updateStatus == _UpdateStatus.downloading) return;
     setState(() {
       _updateStatus = _UpdateStatus.downloading;
-      _updateProgress = 0;
+      _updateDownloadedBytes = 0;
     });
+    await _publishUpdateState();
+    var lastPublishedAt = DateTime.fromMillisecondsSinceEpoch(0);
     try {
-      final archive = await _UpdateService.download(update, (progress) {
-        if (mounted) setState(() => _updateProgress = progress.clamp(0, 1));
+      final archive = await _UpdateService.download(update, (
+        receivedBytes,
+      ) async {
+        if (!mounted) return;
+        setState(() => _updateDownloadedBytes = receivedBytes);
+        final now = DateTime.now();
+        if (receivedBytes < update.sizeBytes &&
+            now.difference(lastPublishedAt) <
+                const Duration(milliseconds: 100)) {
+          return;
+        }
+        lastPublishedAt = now;
+        await _publishUpdateState();
       });
       if (!mounted) return;
       await _saveWindowPosition();
       await _UpdateService.launchUpdater(archive);
       exit(0);
     } catch (_) {
-      if (mounted) setState(() => _updateStatus = _UpdateStatus.failed);
+      if (mounted) {
+        setState(() => _updateStatus = _UpdateStatus.failed);
+        await _publishUpdateState();
+      }
     }
+  }
+
+  Future<void> _publishUpdateState() =>
+      _peerWindowController?.invoke('updateState', {
+        'status': _updateStatus.name,
+        'downloadedBytes': _updateDownloadedBytes,
+      }) ??
+      Future<void>.value();
+
+  void _requestUpdateDownload() {
+    if (widget.windowRole == PetWindowRole.bubble) {
+      unawaited(_peerWindowController?.invoke('startUpdate'));
+      return;
+    }
+    unawaited(_downloadUpdate());
+  }
+
+  void _requestUpdateDismissal() {
+    if (widget.windowRole == PetWindowRole.bubble) {
+      unawaited(_peerWindowController?.invoke('dismissUpdate'));
+      return;
+    }
+    unawaited(_dismissUpdate());
   }
 
   Future<void> _initialize() async {
@@ -2669,9 +2759,9 @@ class _PetHomeState extends State<PetHome> with WindowListener, TrayListener {
             onEditFocusChanged: _handleBubbleEditFocus,
             updateInfo: _updateInfo,
             updateStatus: _updateStatus,
-            updateProgress: _updateProgress,
-            onUpdateNow: _downloadUpdate,
-            onUpdateDismissed: _dismissUpdate,
+            updateDownloadedBytes: _updateDownloadedBytes,
+            onUpdateNow: _requestUpdateDownload,
+            onUpdateDismissed: _requestUpdateDismissal,
           ),
         ),
         Positioned(
@@ -2909,7 +2999,7 @@ class _TodoSpeechBubble extends StatefulWidget {
     required this.onEditFocusChanged,
     required this.updateInfo,
     required this.updateStatus,
-    required this.updateProgress,
+    required this.updateDownloadedBytes,
     required this.onUpdateNow,
     required this.onUpdateDismissed,
   });
@@ -2959,7 +3049,7 @@ class _TodoSpeechBubble extends StatefulWidget {
   final ValueChanged<bool> onEditFocusChanged;
   final _UpdateInfo? updateInfo;
   final _UpdateStatus updateStatus;
-  final double updateProgress;
+  final int updateDownloadedBytes;
   final VoidCallback onUpdateNow;
   final VoidCallback onUpdateDismissed;
 
@@ -2985,7 +3075,7 @@ class _TodoSpeechBubbleState extends State<_TodoSpeechBubble> {
 
   _UpdateInfo? get updateInfo => widget.updateInfo;
   _UpdateStatus get updateStatus => widget.updateStatus;
-  double get updateProgress => widget.updateProgress;
+  int get updateDownloadedBytes => widget.updateDownloadedBytes;
   VoidCallback get onUpdateNow => widget.onUpdateNow;
   VoidCallback get onUpdateDismissed => widget.onUpdateDismissed;
 
@@ -3140,6 +3230,8 @@ class _TodoSpeechBubbleState extends State<_TodoSpeechBubble> {
 
   @override
   Widget build(BuildContext context) {
+    final updateBeforeReminder =
+        updateStatus == _UpdateStatus.downloading && widget.reminderActive;
     return TextSelectionTheme(
       data: TextSelectionTheme.of(
         context,
@@ -3197,8 +3289,19 @@ class _TodoSpeechBubbleState extends State<_TodoSpeechBubble> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    if (updateBeforeReminder)
+                      _UpdateNotice(
+                        key: const ValueKey('bubble-update-notice'),
+                        info: updateInfo,
+                        status: updateStatus,
+                        downloadedBytes: updateDownloadedBytes,
+                        onUpdateNow: onUpdateNow,
+                        onDismissed: onUpdateDismissed,
+                      ),
+                    if (updateBeforeReminder) const SizedBox(height: 8),
                     if (widget.reminderActive)
                       const Text(
+                        key: ValueKey('bubble-reminder-title'),
                         '🔔 今天还有任务没完成哦！',
                         style: TextStyle(
                           fontSize: 15,
@@ -3245,15 +3348,18 @@ class _TodoSpeechBubbleState extends State<_TodoSpeechBubble> {
                         ),
                       ),
                     SizedBox(height: widget.reminderActive ? 14 : 5),
-                    if (updateStatus != _UpdateStatus.idle)
+                    if (!updateBeforeReminder &&
+                        updateStatus != _UpdateStatus.idle)
                       _UpdateNotice(
+                        key: const ValueKey('bubble-update-notice'),
                         info: updateInfo,
                         status: updateStatus,
-                        progress: updateProgress,
+                        downloadedBytes: updateDownloadedBytes,
                         onUpdateNow: onUpdateNow,
                         onDismissed: onUpdateDismissed,
                       ),
-                    if (updateStatus != _UpdateStatus.idle)
+                    if (!updateBeforeReminder &&
+                        updateStatus != _UpdateStatus.idle)
                       const SizedBox(height: 12),
                     Expanded(
                       child: ScrollConfiguration(
@@ -4182,16 +4288,17 @@ class _BubbleButtonTooltip extends StatelessWidget {
 
 class _UpdateNotice extends StatelessWidget {
   const _UpdateNotice({
+    super.key,
     required this.info,
     required this.status,
-    required this.progress,
+    required this.downloadedBytes,
     required this.onUpdateNow,
     required this.onDismissed,
   });
 
   final _UpdateInfo? info;
   final _UpdateStatus status;
-  final double progress;
+  final int downloadedBytes;
   final VoidCallback onUpdateNow;
   final VoidCallback onDismissed;
 
@@ -4199,14 +4306,17 @@ class _UpdateNotice extends StatelessWidget {
   Widget build(BuildContext context) {
     final downloading = status == _UpdateStatus.downloading;
     final failed = status == _UpdateStatus.failed;
-    final version = info?.version ?? '';
+    final update = info!;
+    final version = update.version;
+    final sizeBytes = update.sizeBytes;
+    final progress = (downloadedBytes / sizeBytes).clamp(0.0, 1.0);
     final title = downloading
         ? '正在更新至 v$version'
         : failed
         ? '更新下载失败'
         : '发现新版本 v$version';
     final subtitle = downloading
-        ? '下载中 ${(progress * 100).round()}%'
+        ? '下载进度：${_formatDownloadSize(downloadedBytes)}/${_formatDownloadSize(sizeBytes)} ${(progress * 100).toStringAsFixed(1)}%'
         : failed
         ? '请检查网络后重试'
         : '是否立即更新？';
@@ -4223,6 +4333,7 @@ class _UpdateNotice extends StatelessWidget {
           Text(
             title,
             style: const TextStyle(
+              fontFamily: _appFontFamily,
               fontSize: 12,
               fontWeight: FontWeight.w600,
               color: Color(0xff4a4a4a),
@@ -4231,7 +4342,11 @@ class _UpdateNotice extends StatelessWidget {
           const SizedBox(height: 3),
           Text(
             subtitle,
-            style: const TextStyle(fontSize: 11, color: Color(0xff8a6870)),
+            style: const TextStyle(
+              fontFamily: _appFontFamily,
+              fontSize: 11,
+              color: Color(0xff8a6870),
+            ),
           ),
           if (downloading) ...[
             const SizedBox(height: 8),
@@ -4249,18 +4364,42 @@ class _UpdateNotice extends StatelessWidget {
             Row(
               children: [
                 Expanded(
-                  child: TextButton(
+                  child: OutlinedButton(
+                    key: const ValueKey('update-dismiss-button'),
                     onPressed: onDismissed,
-                    child: const Text('暂不更新'),
+                    style: OutlinedButton.styleFrom(
+                      backgroundColor: Colors.white,
+                      foregroundColor: const Color(0xffff8fa4),
+                      side: const BorderSide(color: Color(0xffff8fa4)),
+                      minimumSize: const Size.fromHeight(36),
+                      shape: const RoundedRectangleBorder(
+                        borderRadius: BorderRadius.all(Radius.circular(6)),
+                      ),
+                      textStyle: const TextStyle(
+                        fontFamily: _appFontFamily,
+                        fontSize: 12,
+                      ),
+                    ),
+                    child: const Text('暂不下载'),
                   ),
                 ),
-                const SizedBox(width: 6),
+                const SizedBox(width: 8),
                 Expanded(
                   child: FilledButton(
+                    key: const ValueKey('update-confirm-button'),
                     onPressed: onUpdateNow,
                     style: FilledButton.styleFrom(
-                      backgroundColor: const Color(0xffff8fa4),
-                      minimumSize: const Size.fromHeight(30),
+                      backgroundColor: const Color(0xffffb6c1),
+                      disabledBackgroundColor: const Color(0xffffdce2),
+                      foregroundColor: Colors.white,
+                      minimumSize: const Size.fromHeight(36),
+                      shape: const RoundedRectangleBorder(
+                        borderRadius: BorderRadius.all(Radius.circular(6)),
+                      ),
+                      textStyle: const TextStyle(
+                        fontFamily: _appFontFamily,
+                        fontSize: 12,
+                      ),
                     ),
                     child: Text(failed ? '重试' : '立即更新'),
                   ),
@@ -4273,6 +4412,9 @@ class _UpdateNotice extends StatelessWidget {
     );
   }
 }
+
+String _formatDownloadSize(int bytes) =>
+    '${(bytes / 1000000).toStringAsFixed(1)} MB';
 
 List<InlineSpan> _bubbleTodoStatusSpans(TodoEntry todo) {
   final statusLines = <InlineSpan>[];
